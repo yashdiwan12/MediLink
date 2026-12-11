@@ -1,13 +1,33 @@
 import express from 'express';
+import { Prisma } from '@prisma/client';
 import { authenticate, authorizeRole } from '../middleware/auth';
 import { generatePreVisitSummary } from '../services/ai';
 import { createCalendarEvent, deleteCalendarEvent } from '../services/calendar';
 import { sendEmail } from '../services/email';
+import {
+  formatWorkingDays,
+  getRangesForDate,
+  minutesToTime,
+  overlaps,
+  parseDateOnly,
+  slotFitsWorkingHours,
+  timeToMinutes,
+  todayUtc,
+} from '../services/scheduling';
 import { prisma } from '../db';
 
 const router = express.Router();
 
 router.use(authenticate, authorizeRole(['PATIENT']));
+
+// Error that maps to a client-facing HTTP status.
+class BookingError extends Error {
+  constructor(message: string, public status = 400) {
+    super(message);
+  }
+}
+
+const MAX_SYMPTOMS_LENGTH = 2000;
 
 // 1. Search Doctors by Specialization
 router.get('/doctors', async (req, res) => {
@@ -28,7 +48,7 @@ router.get('/doctors', async (req, res) => {
       }
     });
 
-  res.status(200).json({ doctors });
+    res.status(200).json({ doctors });
   } catch (error) {
     console.error('Error fetching doctors:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -39,27 +59,13 @@ router.get('/doctors', async (req, res) => {
 router.get('/appointments', async (req, res) => {
   const patientId = req.user!.id;
   try {
-    // Automatically delete appointments if more than 10
-    const allAppts = await prisma.appointment.findMany({
-      where: { patientId },
-      orderBy: { appointmentDate: 'desc' },
-      select: { id: true }
-    });
-
-    if (allAppts.length > 10) {
-      const idsToDelete = allAppts.slice(10).map(a => a.id);
-      await prisma.appointment.deleteMany({
-        where: { id: { in: idsToDelete } }
-      });
-    }
-
     const appointments = await prisma.appointment.findMany({
       where: { patientId },
       include: {
         doctor: { select: { id: true, name: true } },
       },
       orderBy: { appointmentDate: 'desc' },
-      take: 10,
+      take: 100,
     });
     res.status(200).json({ appointments });
   } catch (error) {
@@ -73,108 +79,153 @@ router.patch('/appointments/:id/cancel', async (req, res) => {
   const { id } = req.params;
   const patientId = req.user!.id;
   try {
-    const appt = await prisma.appointment.findUnique({ 
+    const appt = await prisma.appointment.findUnique({
       where: { id },
-      include: { 
+      include: {
         doctor: { select: { id: true, name: true, email: true } },
         patient: { select: { name: true, email: true } }
       }
     });
     if (!appt || appt.patientId !== patientId) return res.status(404).json({ error: 'Not found' });
     if (appt.status !== 'SCHEDULED') return res.status(400).json({ error: 'Only scheduled appointments can be cancelled' });
-    
+
     const updated = await prisma.appointment.update({ where: { id }, data: { status: 'CANCELLED' } });
-    
+
     // Remove calendar event
     if (appt.googleEventId) {
       deleteCalendarEvent(appt.doctorId, appt.googleEventId).catch(err => console.error('Failed to delete calendar event', err));
     }
 
-    // Notify doctor
-    sendEmail(
-      appt.doctor.email,
-      'Appointment Cancelled',
-      `Hello Dr. ${appt.doctor.name},\n\nYour appointment with ${appt.patient.name} on ${appt.appointmentDate.toISOString().split('T')[0]} at ${appt.startTime} has been cancelled by the patient.`
-    );
-    // Notify patient
-    sendEmail(
-      appt.patient.email,
-      'Appointment Cancelled',
-      `Hello ${appt.patient.name},\n\nYour appointment with Dr. ${appt.doctor.name} on ${appt.appointmentDate.toISOString().split('T')[0]} at ${appt.startTime} has been cancelled.`
-    );
+    const dateStr = appt.appointmentDate.toISOString().split('T')[0];
 
-    res.status(200).json({ appointment: updated });
+    // Notify doctor and patient
+    const [doctorEmailQueued, patientEmailQueued] = await Promise.all([
+      sendEmail(
+        appt.doctor.email,
+        'Appointment Cancelled',
+        `Hello Dr. ${appt.doctor.name},\n\nYour appointment with ${appt.patient.name} on ${dateStr} at ${appt.startTime} has been cancelled by the patient.`
+      ),
+      sendEmail(
+        appt.patient.email,
+        'Appointment Cancelled',
+        `Hello ${appt.patient.name},\n\nYour appointment with Dr. ${appt.doctor.name} on ${dateStr} at ${appt.startTime} has been cancelled.`
+      ),
+    ]);
+
+    res.status(200).json({ appointment: updated, notifications: { patientEmailQueued, doctorEmailQueued } });
   } catch (error) {
+    console.error('Error cancelling appointment:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// 2. Book an Appointment (with Concurrency Handling & Auto-Assignment)
+// 4. Book an Appointment (AI triage, auto-assignment, concurrency-safe)
 router.post('/appointments', async (req, res) => {
-  const { appointmentDate, startTime, endTime, symptoms, patientName, patientAge, patientGender, patientPhone } = req.body;
+  const { appointmentDate, startTime, symptoms, patientName, patientAge, patientGender, patientPhone } = req.body ?? {};
   const patientId = req.user!.id; // from authenticate middleware
 
   try {
-    const date = new Date(appointmentDate);
+    // ---- Validate input before spending an AI call ----
+    const date = parseDateOnly(appointmentDate);
+    if (!date) throw new BookingError('appointmentDate must be a valid date in YYYY-MM-DD format');
+    if (date < todayUtc()) throw new BookingError('Appointments cannot be booked in the past');
 
-    // Call Groq AI API for Pre-visit summary BEFORE holding DB locks
-    const aiSummary = await generatePreVisitSummary(symptoms);
+    const startMin = timeToMinutes(startTime);
+    if (startMin === null) throw new BookingError('startTime must be a valid time in HH:MM (24-hour) format');
 
-    // Concurrency Handling: Use Prisma Interactive Transaction to prevent double-booking
-    const bookingResult = await prisma.$transaction(async (tx: any) => {
-      // 1. Find all doctors for the requested specialization
+    if (typeof symptoms !== 'string' || !symptoms.trim()) throw new BookingError('Please describe your symptoms');
+    if (symptoms.length > MAX_SYMPTOMS_LENGTH) throw new BookingError(`Symptoms must be at most ${MAX_SYMPTOMS_LENGTH} characters`);
+
+    const age = patientAge === undefined || patientAge === '' || patientAge === null ? null : Number.parseInt(String(patientAge), 10);
+    if (age !== null && (Number.isNaN(age) || age < 0 || age > 150)) throw new BookingError('Age must be between 0 and 150');
+
+    // ---- AI triage, before taking any DB locks ----
+    let aiSummary;
+    try {
+      aiSummary = await generatePreVisitSummary(symptoms);
+    } catch (aiError: any) {
+      console.error('AI triage failed:', aiError.message);
+      throw new BookingError('Symptom analysis is temporarily unavailable. Please try again in a moment.', 503);
+    }
+    const specialization = typeof aiSummary.recommendedSpecialization === 'string' ? aiSummary.recommendedSpecialization.trim() : '';
+    if (!specialization) throw new BookingError('Symptom analysis was inconclusive. Please describe your symptoms in more detail.', 503);
+
+    // ---- Concurrency-safe booking ----
+    const { newAppointment, assignedDoctor, endTime } = await prisma.$transaction(async (tx) => {
+      // 1. All doctors for the AI-recommended specialization
       const doctors = await tx.doctorProfile.findMany({
-        where: { specialization: { contains: String(aiSummary.recommendedSpecialization).trim(), mode: 'insensitive' } },
-        include: { leaves: { where: { date } } }
+        where: { specialization: { contains: specialization, mode: 'insensitive' } },
+        include: {
+          leaves: { where: { date } },
+          user: { select: { id: true, name: true, email: true } },
+        },
+        orderBy: { id: 'asc' },
       });
 
       if (doctors.length === 0) {
-        throw new Error('No doctors found for this specialization: ' + JSON.stringify(aiSummary));
+        throw new BookingError(`No doctors found for this specialization: ${specialization}`);
       }
 
-      // 2. Filter out doctors who are on leave
-      const doctorsNotOnLeave = doctors.filter((doc: any) => doc.leaves.length === 0);
-
+      // 2. Drop doctors on leave
+      const doctorsNotOnLeave = doctors.filter((doc) => doc.leaves.length === 0);
       if (doctorsNotOnLeave.length === 0) {
-        throw new Error('All doctors in this specialization are on leave on this date');
+        throw new BookingError('All doctors in this specialization are on leave on this date');
       }
 
-      const availableDoctorIds = doctorsNotOnLeave.map((d: any) => d.userId);
+      // 3. Keep doctors whose working hours fully contain the slot (slot length = doctor's slotDuration)
+      const working = doctorsNotOnLeave
+        .map((doc) => ({ doc, endMin: startMin + doc.slotDuration }))
+        .filter(({ doc, endMin }) => slotFitsWorkingHours(getRangesForDate(doc.workingHours, date), startMin, endMin));
+      if (working.length === 0) {
+        const hours = doctorsNotOnLeave.map((d) => formatWorkingDays(d.workingHours)).join(' | ');
+        throw new BookingError(`${specialization} doctors are not working at ${startTime} on this date (working hours: ${hours})`);
+      }
 
-      // 3. Find overlapping appointments for these doctors
-      const overlappingAppointments = await tx.appointment.findMany({
+      // 4. Serialise concurrent bookings: lock the candidate doctors' rows until commit so
+      //    two requests cannot both see a slot as free. Sorted by id to avoid deadlocks.
+      await tx.$queryRaw`SELECT id FROM "DoctorProfile" WHERE id IN (${Prisma.join(working.map(({ doc }) => doc.id))}) ORDER BY id FOR UPDATE`;
+
+      // 5. Existing scheduled appointments that day (read after the lock, so they are current)
+      const existing = await tx.appointment.findMany({
         where: {
-          doctorId: { in: availableDoctorIds },
           appointmentDate: date,
           status: 'SCHEDULED',
-          OR: [
-            // Simple overlap logic: exact time match
-            { startTime, endTime }
-          ]
+          OR: [{ doctorId: { in: working.map(({ doc }) => doc.userId) } }, { patientId }],
         },
-        select: { doctorId: true }
+        select: { doctorId: true, patientId: true, startTime: true, endTime: true },
       });
+      const clashes = (a: { startTime: string; endTime: string }, endMin: number) => {
+        const s = timeToMinutes(a.startTime);
+        const e = timeToMinutes(a.endTime);
+        return s !== null && e !== null && overlaps(startMin, endMin, s, e);
+      };
 
-      const busyDoctorIds = new Set(overlappingAppointments.map((a: any) => a.doctorId));
-
-      // 4. Assign the first doctor who is NOT busy
-      const assignedDoctor = doctorsNotOnLeave.find((d: any) => !busyDoctorIds.has(d.userId));
-
-      if (!assignedDoctor) {
-        throw new Error('No doctors are available for this specialization at the selected time');
+      // 6. First working doctor with no overlapping appointment
+      const free = working.find(({ doc, endMin }) =>
+        !existing.some((a) => a.doctorId === doc.userId && clashes(a, endMin))
+      );
+      if (!free) {
+        throw new BookingError('No doctors are available for this specialization at the selected time', 409);
       }
 
-      // 5. Create Appointment with AI generated data and the assigned doctor
+      // 7. A patient cannot hold two overlapping appointments
+      if (existing.some((a) => a.patientId === patientId && clashes(a, free.endMin))) {
+        throw new BookingError('You already have an appointment that overlaps this time', 409);
+      }
+
+      const endTime = minutesToTime(free.endMin);
+
+      // 8. Create the appointment
       const newAppointment = await tx.appointment.create({
         data: {
           patientId,
-          doctorId: assignedDoctor.userId,
+          doctorId: free.doc.userId,
           appointmentDate: date,
           startTime,
           endTime,
           symptoms,
           patientName,
-          patientAge: patientAge ? parseInt(patientAge) : null,
+          patientAge: age,
           patientGender,
           patientPhone,
           urgencyLevel: aiSummary.urgencyLevel,
@@ -187,74 +238,52 @@ router.post('/appointments', async (req, res) => {
         }
       });
 
-      return { newAppointment, assignedDoctor };
+      return { newAppointment, assignedDoctor: free.doc, endTime };
     });
 
-    // 4. Async trigger for Google Calendar Sync
-    createCalendarEvent(bookingResult.assignedDoctor.userId, {
+    // Async trigger for Google Calendar Sync
+    createCalendarEvent(assignedDoctor.userId, {
       summary: `Medical Appointment with ${patientName || 'Patient'}`,
       description: `Symptoms: ${symptoms}\nUrgency: ${aiSummary.urgencyLevel}\nChief Complaint: ${aiSummary.chiefComplaint}`,
-      startTime: new Date(`${date.toISOString().split('T')[0]}T${startTime}:00Z`).toISOString(),
-      endTime: new Date(`${date.toISOString().split('T')[0]}T${endTime}:00Z`).toISOString(),
+      date: appointmentDate,
+      startTime,
+      endTime,
       attendeeEmail: req.user!.email // the patient's email
     }).then(async (eventId) => {
       if (eventId) {
         await prisma.appointment.update({
-          where: { id: bookingResult.newAppointment.id },
+          where: { id: newAppointment.id },
           data: { googleEventId: eventId }
         });
       }
     }).catch(err => console.error('Failed to sync calendar or update appointment:', err));
 
-    // Send confirmation emails
-    const doctorUser = await prisma.user.findUnique({ where: { id: bookingResult.assignedDoctor.userId } });
-    if (doctorUser) {
+    // Queue confirmation emails
+    const [patientEmailQueued, doctorEmailQueued] = await Promise.all([
       sendEmail(
         req.user!.email,
         'Appointment Confirmed',
-        `Hello ${patientName || 'Patient'},\n\nYour appointment with Dr. ${doctorUser.name} is confirmed for ${appointmentDate} at ${startTime}.\nSpecialization: ${aiSummary.recommendedSpecialization}\n\nPlease arrive on time.`
-      );
-      
+        `Hello ${patientName || 'Patient'},\n\nYour appointment with Dr. ${assignedDoctor.user.name} is confirmed for ${appointmentDate} from ${startTime} to ${endTime}.\nSpecialization: ${specialization}\n\nPlease arrive on time.`
+      ),
       sendEmail(
-        doctorUser.email,
+        assignedDoctor.user.email,
         'New Appointment Booked',
-        `Hello Dr. ${doctorUser.name},\n\nA new appointment has been booked.\nPatient: ${patientName || 'Patient'}\nDate: ${appointmentDate}\nTime: ${startTime}\nChief Complaint: ${aiSummary.chiefComplaint}\nUrgency: ${aiSummary.urgencyLevel}`
-      );
-    }
+        `Hello Dr. ${assignedDoctor.user.name},\n\nA new appointment has been booked.\nPatient: ${patientName || 'Patient'}\nDate: ${appointmentDate}\nTime: ${startTime} - ${endTime}\nChief Complaint: ${aiSummary.chiefComplaint}\nUrgency: ${aiSummary.urgencyLevel}`
+      ),
+    ]);
 
-    // Automatically delete appointments if more than 10 for this patient
-    try {
-      const allAppts = await prisma.appointment.findMany({
-        where: { patientId },
-        orderBy: { appointmentDate: 'desc' },
-        select: { id: true }
-      });
-      if (allAppts.length > 10) {
-        const idsToDelete = allAppts.slice(10).map(a => a.id);
-        await prisma.appointment.deleteMany({
-          where: { id: { in: idsToDelete } }
-        });
-      }
-    } catch (cleanupErr) {
-      console.error('Failed to cleanup old appointments:', cleanupErr);
-    }
-
-    res.status(201).json({ 
-      message: 'Appointment booked successfully', 
-      appointment: bookingResult.newAppointment,
-      specialization: aiSummary.recommendedSpecialization 
+    res.status(201).json({
+      message: 'Appointment booked successfully',
+      appointment: newAppointment,
+      specialization,
+      notifications: { patientEmailQueued, doctorEmailQueued },
     });
   } catch (error: any) {
-    console.error('Booking Error:', error.message);
-      if (
-        error.message.startsWith('No doctors found for this specialization') ||
-        error.message.startsWith('AI Triage Failed:') ||
-        ['All doctors in this specialization are on leave on this date', 'No doctors are available for this specialization at the selected time'].includes(error.message)
-      ) {
-        res.status(400).json({ error: error.message });
-      } else {
-        res.status(500).json({ error: 'Internal server error' });
-      }
+    if (error instanceof BookingError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    console.error('Booking Error:', error);
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 

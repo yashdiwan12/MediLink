@@ -27,8 +27,12 @@ router.get('/appointments', async (req, res) => {
 // Submit clinical notes and generate post-visit summary
 router.post('/appointments/:appointmentId/post-visit', async (req, res) => {
   const { appointmentId } = req.params;
-  const { clinicalNotes } = req.body;
+  const { clinicalNotes } = req.body ?? {};
   const doctorId = req.user!.id;
+
+  if (typeof clinicalNotes !== 'string' || !clinicalNotes.trim()) {
+    return res.status(400).json({ error: 'clinicalNotes is required' });
+  }
 
   try {
     // Verify the appointment belongs to this doctor
@@ -63,12 +67,18 @@ router.post('/appointments/:appointmentId/post-visit', async (req, res) => {
     const emailSubject = `Your Visit Summary with Doctor`;
     const emailText = `Hello ${appointment.patient.name},\n\nHere is a summary of your recent visit:\n\n${aiSummary.patientSummary}\n\nMedication Schedule:\n${JSON.stringify(aiSummary.medicationSchedule, null, 2)}`;
     
-    // Fire and forget email sending
-    sendEmail(appointment.patient.email, emailSubject, emailText);
+    const patientEmailQueued = await sendEmail(appointment.patient.email, emailSubject, emailText);
 
-    res.status(200).json({ message: 'Post-visit summary generated and appointment completed', appointment: updatedAppointment });
-  } catch (error) {
+    res.status(200).json({
+      message: 'Post-visit summary generated and appointment completed',
+      appointment: updatedAppointment,
+      notifications: { patientEmailQueued },
+    });
+  } catch (error: any) {
     console.error('Error generating post-visit summary:', error);
+    if (typeof error?.message === 'string' && error.message.startsWith('AI Summary Failed')) {
+      return res.status(503).json({ error: 'The AI summary service is temporarily unavailable. The visit was not completed; please try again.' });
+    }
     res.status(500).json({ error: 'Internal server error' });
   }
 });

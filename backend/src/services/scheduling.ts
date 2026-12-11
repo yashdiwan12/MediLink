@@ -1,0 +1,84 @@
+// Pure helpers for validating and reasoning about appointment slots.
+// Times are clinic-local "HH:MM" strings; dates are "YYYY-MM-DD" and handled as UTC midnight.
+
+export interface TimeRange {
+  start: number; // minutes since midnight
+  end: number;
+}
+
+const DAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export const timeToMinutes = (time: unknown): number | null => {
+  if (typeof time !== 'string') return null;
+  const m = TIME_RE.exec(time);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
+export const minutesToTime = (minutes: number): string =>
+  `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+// Parses "YYYY-MM-DD" into a UTC-midnight Date, rejecting impossible dates like 2026-02-31.
+export const parseDateOnly = (value: unknown): Date | null => {
+  if (typeof value !== 'string' || !DATE_RE.test(value)) return null;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? null : date;
+};
+
+export const todayUtc = (): Date => {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+};
+
+const parseRange = (value: unknown): TimeRange | null => {
+  if (typeof value !== 'string') return null;
+  const [from, to, ...rest] = value.split('-');
+  if (rest.length > 0) return null;
+  const start = timeToMinutes(from?.trim());
+  const end = timeToMinutes(to?.trim());
+  return start !== null && end !== null && start < end ? { start, end } : null;
+};
+
+// workingHours looks like { monday: ["09:00-12:00", "14:00-17:00"] }; a plain string
+// per day ({ monday: "09:00-17:00" }) is accepted too.
+const toRangeStrings = (value: unknown): unknown[] => (Array.isArray(value) ? value : [value]);
+
+export const getRangesForDate = (workingHours: unknown, date: Date): TimeRange[] => {
+  if (!workingHours || typeof workingHours !== 'object') return [];
+  const dayValue = (workingHours as Record<string, unknown>)[DAY_NAMES[date.getUTCDay()]];
+  if (dayValue === undefined || dayValue === null) return [];
+  return toRangeStrings(dayValue)
+    .map(parseRange)
+    .filter((r): r is TimeRange => r !== null);
+};
+
+export const slotFitsWorkingHours = (ranges: TimeRange[], start: number, end: number): boolean =>
+  ranges.some((r) => start >= r.start && end <= r.end);
+
+// Returns an error message if workingHours is malformed, otherwise null.
+export const validateWorkingHours = (workingHours: unknown): string | null => {
+  if (!workingHours || typeof workingHours !== 'object' || Array.isArray(workingHours)) {
+    return 'workingHours must be an object keyed by weekday, e.g. { "monday": ["09:00-17:00"] }';
+  }
+  for (const [day, value] of Object.entries(workingHours as Record<string, unknown>)) {
+    if (!DAY_NAMES.includes(day)) return `Unknown weekday "${day}" in workingHours`;
+    const ranges = toRangeStrings(value);
+    if (ranges.some((r) => parseRange(r) === null)) {
+      return `Invalid time range for ${day}; use "HH:MM-HH:MM" with the start before the end`;
+    }
+  }
+  return null;
+};
+
+export const formatWorkingDays = (workingHours: unknown): string => {
+  if (!workingHours || typeof workingHours !== 'object') return 'no working hours set';
+  const parts = Object.entries(workingHours as Record<string, unknown>).map(
+    ([day, v]) => `${day.slice(0, 3)} ${toRangeStrings(v).join(', ')}`
+  );
+  return parts.length ? parts.join('; ') : 'no working hours set';
+};
+
+// Two half-open intervals [aStart, aEnd) and [bStart, bEnd) overlap when each starts before the other ends.
+export const overlaps = (aStart: number, aEnd: number, bStart: number, bEnd: number): boolean =>
+  aStart < bEnd && bStart < aEnd;

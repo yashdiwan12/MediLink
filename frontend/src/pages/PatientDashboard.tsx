@@ -17,15 +17,10 @@ const PatientDashboard = () => {
     setMsg({ text: '', type: '' });
     
     try {
-      const [h, m] = form.time.split(':').map(Number);
-      // Assuming a default 30-minute slot duration since we don't know the exact doctor yet
-      const endMin = h * 60 + m + 30;
-      const endTime = `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
-      
+      // The server derives the end time from the assigned doctor's slot duration.
       const res = await api.post('/patient/appointments', {
         appointmentDate: form.date,
         startTime: form.time,
-        endTime,
         symptoms: form.symptoms,
         patientName: form.patientName,
         patientAge: form.patientAge,
@@ -36,7 +31,10 @@ const PatientDashboard = () => {
       const assignedDoctorName = res.data.appointment?.doctor?.name || 'an available specialist';
       const aiSpecialization = res.data.specialization || 'specialist';
       
-      setMsg({ text: `Success! Our AI analyzed your symptoms, categorized you under ${aiSpecialization}, and booked you with Dr. ${assignedDoctorName}.`, type: 'success' });
+      const emailNote = res.data.notifications?.patientEmailQueued === false
+        ? ' We could not queue your confirmation email, so please note these details.'
+        : ' A confirmation email is on its way.';
+      setMsg({ text: `Success! Our AI analyzed your symptoms, categorized you under ${aiSpecialization}, and booked you with Dr. ${assignedDoctorName}.${emailNote}`, type: 'success' });
       setForm({ date: '', time: '', symptoms: '', patientName: '', patientAge: '', patientGender: '', patientPhone: '' });
     } catch (err: any) {
       setMsg({ text: err.response?.data?.error || 'Booking failed. Please try again.', type: 'error' });
@@ -106,8 +104,9 @@ const PatientDashboard = () => {
               <select className="form-control" required
                 value={form.time} onChange={e => setForm({ ...form, time: e.target.value })}>
                 <option value="">Select a time</option>
-                {Array.from({ length: 21 }).map((_, i) => {
-                  const hour = Math.floor(i / 2) + 8;
+                {/* 9:00 AM - 4:30 PM in 30-minute steps, matching the default 9-5 working hours */}
+                {Array.from({ length: 16 }).map((_, i) => {
+                  const hour = Math.floor(i / 2) + 9;
                   const mins = i % 2 === 0 ? '00' : '30';
                   const isPM = hour >= 12;
                   const displayHour = hour > 12 ? hour - 12 : hour;

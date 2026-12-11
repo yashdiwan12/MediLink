@@ -38,7 +38,7 @@ Respond STRICTLY with valid JSON in the following format, with no other text or 
     return parsed;
   } catch (error: any) {
     console.error('Groq AI Error (Pre-visit):', error);
-    // REMOVED GRACEFUL FALLBACK FOR DEBUGGING
+    // No fallback on purpose: booking with a guessed specialization would assign the wrong doctor.
     throw new Error(`AI Triage Failed: ${error.message || 'Unknown error'}`);
   }
 };
@@ -66,14 +66,15 @@ Respond STRICTLY with valid JSON in the following format, with no other text or 
     const content = response.choices[0]?.message?.content;
     if (!content) throw new Error('No content returned from Groq');
     
-    return JSON.parse(content);
-  } catch (error) {
+    const parsed = JSON.parse(content);
+    if (typeof parsed.patientSummary !== 'string' || !Array.isArray(parsed.medicationSchedule)) {
+      throw new Error('Unexpected response shape from Groq');
+    }
+    return parsed;
+  } catch (error: any) {
+    // Throw instead of returning placeholder text: the caller must not mark the visit
+    // completed (and email the patient) with a summary that was never generated.
     console.error('Groq AI Error (Post-visit):', error);
-    // Graceful fallback
-    return {
-      patientSummary: 'Failed to generate summary. Please refer directly to doctor instructions.',
-      medicationSchedule: [],
-      followUpSteps: []
-    };
+    throw new Error(`AI Summary Failed: ${error.message || 'Unknown error'}`);
   }
 };
