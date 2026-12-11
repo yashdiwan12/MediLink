@@ -34,7 +34,21 @@ const doctors = [
 
 async function main() {
   console.log('Seeding database...');
-  const hashedPassword = await bcrypt.hash('password123', 10);
+
+  // Admin accounts cannot be created through public signup, so the seed is how one is made.
+  const adminEmail = process.env.ADMIN_EMAIL || 'admin@medilink.com';
+  const adminPassword = process.env.ADMIN_PASSWORD;
+  if (!adminPassword || adminPassword.length < 8) {
+    throw new Error('Set ADMIN_PASSWORD (at least 8 characters) in the environment before seeding.');
+  }
+
+  // Demo doctors share one password; override it with SEED_DOCTOR_PASSWORD for anything public.
+  const doctorPassword = process.env.SEED_DOCTOR_PASSWORD || 'password123';
+  if (!process.env.SEED_DOCTOR_PASSWORD) {
+    console.warn('SEED_DOCTOR_PASSWORD not set: demo doctors use the default password "password123".');
+  }
+  const doctorHash = await bcrypt.hash(doctorPassword, 10);
+  const adminHash = await bcrypt.hash(adminPassword, 10);
 
   for (const doc of doctors) {
     const user = await prisma.user.upsert({
@@ -42,7 +56,7 @@ async function main() {
       update: {},
       create: {
         email: doc.email,
-        password: hashedPassword,
+        password: doctorHash,
         name: doc.name,
         role: Role.DOCTOR,
       },
@@ -64,18 +78,18 @@ async function main() {
 
   // Admin account
   const admin = await prisma.user.upsert({
-    where: { email: 'admin@medilink.com' },
+    where: { email: adminEmail },
     update: {},
     create: {
-      email: 'admin@medilink.com',
-      password: hashedPassword,
+      email: adminEmail,
+      password: adminHash,
       name: 'Admin',
       role: Role.ADMIN,
     },
   });
   console.log(`✅ Admin (${admin.email})`);
 
-  console.log('\nDone! Credentials: password123 for all accounts.');
+  console.log('\nDone! Doctor accounts use the demo doctor password; the admin uses ADMIN_PASSWORD.');
 }
 
 main()

@@ -8,9 +8,10 @@ import doctorRoutes from './routes/doctor';
 import calendarRoutes from './routes/calendar';
 import { startMedicationRemindersJob } from './jobs/reminders';
 import { startEmailQueueJob } from './jobs/emailRetries';
-import { prisma } from './db';
+import { getJwtSecret } from './config';
 
 dotenv.config();
+getJwtSecret(); // fail fast at startup if JWT_SECRET is missing in production
 
 const app = express();
 const PORT = process.env.PORT || 5000;
