@@ -1,68 +1,19 @@
 import cron from 'node-cron';
-import { prisma } from '../db';
-import nodemailer from 'nodemailer';
+import { processEmailQueue } from '../services/email';
 
-// Dedicated raw sender for the background job to avoid recursive queuing
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST || 'smtp.ethereal.email',
-  port: parseInt(process.env.SMTP_PORT || '587'),
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
-  },
-});
-
+// Sweeps the queue every minute to retry emails whose backoff has elapsed.
+// New emails are also dispatched immediately when queued (see services/email.ts).
 export const startEmailQueueJob = () => {
-  // Run every minute
-  cron.schedule('* * * * *', async () => {
-    try {
-      const pendingEmails = await prisma.emailQueue.findMany({
-        where: {
-          status: 'PENDING',
-          retries: { lt: 3 }
-        },
-        take: 50 // Process in batches
-      });
+  if (!process.env.RESEND_API_KEY) {
+    console.warn(
+      process.env.NODE_ENV === 'production'
+        ? 'RESEND_API_KEY is not set: emails will be marked FAILED.'
+        : 'RESEND_API_KEY is not set: emails are logged (mock) instead of sent.'
+    );
+  }
 
-      if (pendingEmails.length === 0) return;
-      
-      console.log(`Processing ${pendingEmails.length} queued emails...`);
-
-      for (const email of pendingEmails) {
-        try {
-          if (!process.env.SMTP_USER) {
-            console.log(`[Mock Email Sent] To: ${email.to} | Subject: ${email.subject}`);
-          } else {
-            await transporter.sendMail({
-              from: '"Healthcare Appointment Manager" <noreply@healthcare.local>',
-              to: email.to,
-              subject: email.subject,
-              text: email.text,
-              html: email.html || undefined,
-            });
-          }
-
-          // Mark as sent
-          await prisma.emailQueue.update({
-            where: { id: email.id },
-            data: { status: 'SENT' }
-          });
-        } catch (err: any) {
-          console.error(`Failed to send queued email to ${email.to}:`, err.message);
-          
-          const newRetries = email.retries + 1;
-          await prisma.emailQueue.update({
-            where: { id: email.id },
-            data: { 
-              retries: newRetries,
-              status: newRetries >= 3 ? 'FAILED' : 'PENDING'
-            }
-          });
-        }
-      }
-    } catch (error) {
-      console.error('Error in email queue job:', error);
-    }
+  cron.schedule('* * * * *', () => {
+    void processEmailQueue();
   });
 
   console.log('Email Queue cron job initialized.');

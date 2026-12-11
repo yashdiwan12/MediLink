@@ -95,6 +95,11 @@ model EmailQueue {
   html      String?
   status    String   @default("PENDING") // PENDING, FAILED, SENT
   retries   Int      @default(0)
+  lastError String?  // Last delivery error from the provider, kept so failures are visible
+  providerId String? // Resend message id once delivered
+  sentAt    DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([status, retries])
 }

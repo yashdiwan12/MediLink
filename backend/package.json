@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
-    "build": "tsc"
+    "build": "tsc",
+    "seed": "tsx src/seed.ts",
+    "reset-admin": "tsx src/resetAdminPassword.ts"
   },
   "keywords": [],
   "author": "",
@@ -21,7 +23,6 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.2.0",
     "@types/node-cron": "^3.0.11",
-    "@types/nodemailer": "^8.0.1",
     "@types/pg": "^8.23.1",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.6",
@@ -31,9 +32,9 @@
     "groq-sdk": "^1.5.0",
     "jsonwebtoken": "^9.0.3",
     "node-cron": "^4.6.0",
-    "nodemailer": "^9.0.5",
     "pg": "^8.23.0",
     "prisma": "^7.9.1",
+    "resend": "^6.43.0",
     "ts-node": "^10.9.2",
     "tsx": "^4.23.12",
     "typescript": "^7.0.2"

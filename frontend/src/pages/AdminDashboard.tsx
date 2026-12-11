@@ -15,6 +15,11 @@ interface Doctor {
   } | null;
 }
 
+interface EmailStatus {
+  counts: { PENDING: number; SENT: number; FAILED: number };
+  problems: { id: string; to: string; subject: string; status: string; retries: number; lastError: string | null }[];
+}
+
 const DEFAULT_HOURS = {
   monday: '09:00-17:00', tuesday: '09:00-17:00', wednesday: '09:00-17:00',
   thursday: '09:00-17:00', friday: '09:00-17:00',
@@ -36,11 +41,23 @@ const AdminDashboard = () => {
   const [savingLeave, setSavingLeave] = useState(false);
   const [leaveMsg, setLeaveMsg] = useState({ text: '', type: '' });
 
+  // Email delivery status
+  const [emails, setEmails] = useState<EmailStatus | null>(null);
+
+  const loadEmails = () =>
+    api.get('/admin/emails').then(r => setEmails(r.data)).catch(() => {});
+
+  const retryEmail = async (id: string) => {
+    try { await api.post(`/admin/emails/${id}/retry`); } catch { /* shown via refreshed status */ }
+    setTimeout(loadEmails, 1500);
+  };
+
   useEffect(() => {
     api.get('/admin/doctors')
       .then(r => setDoctors(r.data.doctors))
       .catch(() => {})
       .finally(() => setLoading(false));
+    loadEmails();
   }, []);
 
   const openProfile = (doc: Doctor) => {
@@ -100,6 +117,31 @@ const AdminDashboard = () => {
         <h1 className="page-title">Admin Dashboard</h1>
         <p className="page-subtitle">Manage doctor profiles, working hours, and leave days</p>
       </div>
+
+      {/* Email delivery */}
+      {emails && (
+        <div className="card" style={{ marginBottom: 28 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ fontWeight: 700, marginRight: 8 }}>Email delivery</div>
+            <span className="badge badge-green">{emails.counts.SENT} sent</span>
+            <span className="badge badge-orange">{emails.counts.PENDING} pending</span>
+            <span className={`badge ${emails.counts.FAILED > 0 ? 'badge-red' : 'badge-green'}`}>{emails.counts.FAILED} failed</span>
+          </div>
+          {emails.problems.length > 0 && (
+            <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {emails.problems.map(p => (
+                <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: '0.8rem', borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div><strong>{p.subject}</strong> to {p.to} <span style={{ color: 'var(--text-muted)' }}>({p.status.toLowerCase()}, {p.retries} attempt(s))</span></div>
+                    {p.lastError && <div style={{ color: 'var(--text-muted)' }}>{p.lastError}</div>}
+                  </div>
+                  {p.status === 'FAILED' && <button className="btn btn-ghost btn-sm" onClick={() => retryEmail(p.id)}>Retry</button>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="section-head"><h2>Doctors ({doctors.length})</h2></div>
 
