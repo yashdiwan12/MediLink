@@ -7,10 +7,12 @@ A full-stack, AI-powered healthcare appointment platform featuring separate port
 - **Role-based Access Control**: Separate secure portals for `PATIENT`, `DOCTOR`, and `ADMIN`.
 - **AI Triage (Pre-visit)**: Patients input symptoms; an LLM categorizes the urgency, deduces the correct specialization, assigns an available doctor, and generates questions for the doctor.
 - **AI Post-visit Summary**: Doctors input clinical notes; an LLM converts them into a patient-friendly summary and structured medication schedule.
-- **Double-booking Prevention**: Robust slot allocation using Prisma interactive transactions.
+- **Double-booking Prevention**: Slot allocation in a Prisma interactive transaction that row-locks the candidate doctors (`SELECT ... FOR UPDATE`), then checks true interval overlap, so simultaneous requests cannot both take a slot. Slot length comes from the doctor's `slotDuration`, and bookings must fall inside the doctor's working hours.
 - **Leave Conflict Resolution**: Admin marks doctors on leave, automatically cancelling conflicting appointments and notifying patients.
-- **Background Job Queue**: Database-backed email queue for retries and daily medication reminders.
-- **Google Calendar OAuth 2.0**: Seamless synchronization of appointments directly into the doctor's calendar.
+- **Email via Resend**: Database-backed email queue with immediate dispatch, exponential-backoff retries, and the provider's error stored on each failed row. Admins see delivery counts and can retry failures from the dashboard.
+- **Medication Reminders**: Daily reminders only for medications whose prescribed course is still running.
+- **Google Calendar OAuth 2.0**: Doctors connect their calendar from the dashboard; appointments sync at the booked clinic-local time.
+- **Locked-down signup**: Public signup creates `PATIENT` or `DOCTOR` accounts only. Admins are created with the seed script.
 
 ## Setup Guide
 
@@ -18,6 +20,7 @@ A full-stack, AI-powered healthcare appointment platform featuring separate port
 - Node.js (v18+)
 - PostgreSQL Database
 - Groq API Key (for LLM)
+- Resend API Key (for email, https://resend.com/api-keys)
 - Google Cloud Console Project (for Calendar OAuth 2.0)
 
 ### 2. Installation
@@ -47,19 +50,28 @@ GOOGLE_CLIENT_ID="your-google-client-id.apps.googleusercontent.com"
 GOOGLE_CLIENT_SECRET="your-google-client-secret"
 GOOGLE_REDIRECT_URI="http://localhost:5000/api/calendar/callback"
 
-# Email Configuration (SMTP)
-SMTP_HOST="smtp.ethereal.email"
-SMTP_PORT="587"
-SMTP_USER="your-email-user"
-SMTP_PASS="your-email-password"
+# Email (Resend)
+RESEND_API_KEY="re_your_resend_api_key"
+MAIL_FROM="MediLink <onboarding@resend.dev>"
+
+# Where Google OAuth sends doctors back to, and the clinic timezone for calendar events
+FRONTEND_URL="http://localhost:5173"
+CLINIC_TIMEZONE="Asia/Kolkata"
 ```
+
+> **Resend test mode:** without a verified domain, Resend only sends from `onboarding@resend.dev` and only to the email address of your own Resend account. To email real patients, verify a domain in Resend and set `MAIL_FROM` to an address on it. With no `RESEND_API_KEY` in development, emails are logged to the console instead of sent (in production they are marked `FAILED`).
 
 ### 4. Database Setup
 ```bash
 cd backend
 npx prisma db push
 npx prisma generate
+
+# Create the admin account (admins cannot sign up through the UI)
+ADMIN_PASSWORD="choose-a-strong-password" npm run seed
 ```
+
+The seed also creates demo doctors (default password `password123`, override with `SEED_DOCTOR_PASSWORD`).
 
 ### 5. Start Servers
 ```bash
@@ -74,7 +86,7 @@ npm run dev
 
 ## AI Implementation (LLM Prompts)
 
-We utilize the `openai/gpt-oss-20b` model via Groq for lightning-fast inference.
+We utilize the `openai/gpt-oss-120b` model via Groq for lightning-fast inference.
 
 ### Pre-Visit Prompt
 ```text
@@ -93,11 +105,11 @@ Respond STRICTLY with valid JSON in the following format...
 ## API Documentation Summary
 
 ### Auth
-- `POST /api/auth/signup`: Register new user.
+- `POST /api/auth/signup`: Register a `PATIENT` or `DOCTOR` (admin signup is rejected with 403).
 - `POST /api/auth/login`: Authenticate and receive JWT.
 
 ### Patient
-- `POST /api/patient/appointments`: Book an appointment (triggers AI triage).
+- `POST /api/patient/appointments`: Book an appointment (triggers AI triage). Body: `appointmentDate` (`YYYY-MM-DD`), `startTime` (`HH:MM`), `symptoms`, plus patient details. The end time is derived from the assigned doctor's slot duration. Returns 400 for invalid or out-of-hours slots and 409 when no doctor is free.
 - `PATCH /api/patient/appointments/:id/cancel`: Cancel booking.
 - `GET /api/patient/appointments`: View personal appointments.
 
@@ -106,16 +118,22 @@ Respond STRICTLY with valid JSON in the following format...
 - `POST /api/doctor/appointments/:id/post-visit`: Submit notes, generate AI summary, complete appointment.
 
 ### Admin
-- `POST /api/admin/doctors/:id/profile`: Manage doctor profiles.
-- `POST /api/admin/doctors/:id/leaves`: Mark doctor on leave (auto-cancels conflicting appointments).
+- `POST /api/admin/doctors/:userId/profile`: Manage doctor profiles (`specialization`, `slotDuration`, `workingHours`).
+- `POST /api/admin/doctors/:profileId/leaves`: Mark doctor on leave (auto-cancels conflicting appointments).
+- `GET /api/admin/emails`: Email delivery counts plus recent failed/retrying emails with the provider error.
+- `POST /api/admin/emails/:id/retry`: Re-queue a failed email.
 
 ### Calendar
-- `GET /api/calendar/auth`: Redirects to Google consent screen.
-- `GET /api/calendar/callback`: Handles OAuth callback and saves refresh token.
+- `GET /api/calendar/status`: Whether the logged-in doctor has connected Google Calendar.
+- `GET /api/calendar/auth`: Returns the Google consent URL (the `state` is a short-lived signed token).
+- `GET /api/calendar/callback`: Handles the OAuth callback, saves the refresh token, and redirects back to the frontend.
+- `DELETE /api/calendar/disconnect`: Removes the stored token.
 
 ## Google Calendar Setup
 1. Go to Google Cloud Console.
 2. Enable "Google Calendar API".
 3. Under "Credentials", create an OAuth 2.0 Client ID.
-4. Add `http://localhost:5000/api/calendar/callback` to Authorized redirect URIs.
+4. Add `http://localhost:5000/api/calendar/callback` to Authorized redirect URIs. It must match `GOOGLE_REDIRECT_URI` exactly (for production use `https://<your-backend>/api/calendar/callback`).
 5. Copy Client ID and Secret to `.env`.
+6. While the OAuth consent screen is in *Testing* mode, add each doctor's Google account under **Test users**.
+7. Doctors then click **Connect** on their dashboard.

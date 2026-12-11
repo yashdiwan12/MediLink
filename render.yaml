@@ -21,14 +21,14 @@ services:
         sync: false
       - key: GOOGLE_REDIRECT_URI
         sync: false   # e.g. https://medilink-backend.onrender.com/api/calendar/callback
-      - key: SMTP_HOST
-        sync: false
-      - key: SMTP_PORT
-        sync: false
-      - key: SMTP_USER
-        sync: false
-      - key: SMTP_PASS
-        sync: false
+      - key: RESEND_API_KEY
+        sync: false   # From https://resend.com/api-keys
+      - key: MAIL_FROM
+        sync: false   # e.g. MediLink <noreply@yourdomain.com> (needs a verified domain in Resend)
+      - key: FRONTEND_URL
+        sync: false   # e.g. https://medilink-frontend.onrender.com (OAuth redirects back here)
+      - key: CLINIC_TIMEZONE
+        value: Asia/Kolkata
 
   # ── Frontend (Static Site) ─────────────────────────────────────────────────
   - type: web
