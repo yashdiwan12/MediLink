@@ -1,16 +1,29 @@
 import { google } from 'googleapis';
 
 import { prisma } from '../db';
+import { CLINIC_TIMEZONE } from '../config';
 
-const getOAuth2Client = () => {
+// Must match an "Authorized redirect URI" in the Google Cloud console and the route in routes/calendar.ts.
+export const DEFAULT_REDIRECT_URI = 'http://localhost:5000/api/calendar/callback';
+
+export const getOAuth2Client = () => {
   return new google.auth.OAuth2(
     process.env.GOOGLE_CLIENT_ID,
     process.env.GOOGLE_CLIENT_SECRET,
-    process.env.GOOGLE_REDIRECT_URI || 'http://localhost:5000/api/calendar/callback'
+    process.env.GOOGLE_REDIRECT_URI || DEFAULT_REDIRECT_URI
   );
 };
 
-export const createCalendarEvent = async (doctorId: string, appointmentDetails: any) => {
+interface CalendarEventDetails {
+  summary: string;
+  description: string;
+  date: string;       // YYYY-MM-DD
+  startTime: string;  // HH:MM, clinic-local
+  endTime: string;    // HH:MM, clinic-local
+  attendeeEmail: string;
+}
+
+export const createCalendarEvent = async (doctorId: string, appointmentDetails: CalendarEventDetails) => {
   try {
     if (!process.env.GOOGLE_CLIENT_ID) {
       console.log('Skipping Calendar Sync: Missing Google Credentials in env');
@@ -30,13 +43,14 @@ export const createCalendarEvent = async (doctorId: string, appointmentDetails: 
     oauth2Client.setCredentials({ refresh_token: doctorProfile.googleRefreshToken });
     const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
 
-    const { summary, description, startTime, endTime, attendeeEmail } = appointmentDetails;
-    
+    const { summary, description, date, startTime, endTime, attendeeEmail } = appointmentDetails;
+
+    // Local wall-clock time plus an explicit timezone, so the event shows at the booked time.
     const event = {
       summary,
       description,
-      start: { dateTime: startTime, timeZone: 'UTC' },
-      end: { dateTime: endTime, timeZone: 'UTC' },
+      start: { dateTime: `${date}T${startTime}:00`, timeZone: CLINIC_TIMEZONE },
+      end: { dateTime: `${date}T${endTime}:00`, timeZone: CLINIC_TIMEZONE },
       attendees: [{ email: attendeeEmail }],
     };
 

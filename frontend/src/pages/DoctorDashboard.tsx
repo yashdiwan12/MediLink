@@ -31,13 +31,56 @@ const DoctorDashboard = () => {
   const [notesForm, setNotesForm] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState<string | null>(null);
   const [msg, setMsg] = useState<Record<string, { text: string; type: string }>>({});
+  const [calendar, setCalendar] = useState<{ hasProfile: boolean; connected: boolean } | null>(null);
+  const [calendarBusy, setCalendarBusy] = useState(false);
+  const [calendarNotice, setCalendarNotice] = useState<{ text: string; type: string } | null>(null);
 
   useEffect(() => {
     api.get('/doctor/appointments')
       .then(r => setAppointments(r.data.appointments))
       .catch(() => {})
       .finally(() => setLoading(false));
+
+    api.get('/calendar/status').then(r => setCalendar(r.data)).catch(() => {});
+
+    // Google redirects back here with ?calendar=connected|error&reason=...
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get('calendar');
+    if (result) {
+      const reasons: Record<string, string> = {
+        access_denied: 'Access was denied on the Google consent screen.',
+        no_refresh_token: 'Google did not return a refresh token. Remove MediLink from your Google account permissions and try again.',
+        no_profile: 'Your doctor profile has not been set up yet. Ask an admin to create it, then connect again.',
+        invalid_state: 'The connection link expired. Please try again.',
+      };
+      setCalendarNotice(result === 'connected'
+        ? { text: 'Google Calendar connected. New appointments will appear in your calendar.', type: 'success' }
+        : { text: reasons[params.get('reason') || ''] || 'Could not connect Google Calendar. Please try again.', type: 'error' });
+      window.history.replaceState({}, '', window.location.pathname);
+    }
   }, []);
+
+  const connectCalendar = async () => {
+    setCalendarBusy(true);
+    try {
+      const res = await api.get('/calendar/auth');
+      window.location.href = res.data.url;
+    } catch {
+      setCalendarNotice({ text: 'Could not start Google sign-in. Please try again.', type: 'error' });
+      setCalendarBusy(false);
+    }
+  };
+
+  const disconnectCalendar = async () => {
+    setCalendarBusy(true);
+    try {
+      await api.delete('/calendar/disconnect');
+      setCalendar(c => (c ? { ...c, connected: false } : c));
+      setCalendarNotice({ text: 'Google Calendar disconnected.', type: 'success' });
+    } catch {
+      setCalendarNotice({ text: 'Could not disconnect. Please try again.', type: 'error' });
+    } finally { setCalendarBusy(false); }
+  };
 
   const submitNotes = async (apptId: string) => {
     const notes = notesForm[apptId];
@@ -45,8 +88,12 @@ const DoctorDashboard = () => {
     setSubmitting(apptId);
     setMsg(prev => ({ ...prev, [apptId]: { text: '', type: '' } }));
     try {
-      await api.post(`/doctor/appointments/${apptId}/post-visit`, { clinicalNotes: notes });
-      setMsg(prev => ({ ...prev, [apptId]: { text: 'Notes submitted. AI summary sent to patient via email.', type: 'success' } }));
+      const res = await api.post(`/doctor/appointments/${apptId}/post-visit`, { clinicalNotes: notes });
+      const queued = res.data.notifications?.patientEmailQueued !== false;
+      setMsg(prev => ({ ...prev, [apptId]: {
+        text: queued ? 'Notes submitted. The AI summary is being emailed to the patient.' : 'Notes submitted, but the summary email could not be queued. Ask an admin to check email delivery.',
+        type: queued ? 'success' : 'error',
+      } }));
       setAppointments(prev => prev.map(a => a.id === apptId ? { ...a, status: 'COMPLETED', clinicalNotes: notes } : a));
     } catch (err: any) {
       setMsg(prev => ({ ...prev, [apptId]: { text: err.response?.data?.error || 'Submission failed', type: 'error' } }));
@@ -165,6 +212,30 @@ const DoctorDashboard = () => {
         <h1 className="page-title">My Schedule</h1>
         <p className="page-subtitle">View patient appointments and submit post-visit notes</p>
       </div>
+
+      {/* Google Calendar sync */}
+      {calendarNotice && <div className={`alert alert-${calendarNotice.type}`} style={{ marginBottom: 16 }}>{calendarNotice.text}</div>}
+      {calendar && (
+        <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 28 }}>
+          <Calendar size={20} color="var(--blue)" />
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>Google Calendar</div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              {calendar.connected
+                ? 'Connected. New appointments are added to your calendar automatically.'
+                : 'Connect to have new appointments added to your calendar automatically.'}
+            </div>
+          </div>
+          {calendar.connected ? (
+            <button className="btn btn-ghost btn-sm" onClick={disconnectCalendar} disabled={calendarBusy}>Disconnect</button>
+          ) : (
+            <button className="btn btn-primary btn-sm" onClick={connectCalendar} disabled={calendarBusy || !calendar.hasProfile}
+              title={calendar.hasProfile ? undefined : 'An admin must set up your doctor profile first'}>
+              {calendarBusy ? <span className="spinner" /> : 'Connect'}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Upcoming */}
       <div className="section-head"><h2>Upcoming ({scheduled.length})</h2></div>
