@@ -82,3 +82,51 @@ export const formatWorkingDays = (workingHours: unknown): string => {
 // Two half-open intervals [aStart, aEnd) and [bStart, bEnd) overlap when each starts before the other ends.
 export const overlaps = (aStart: number, aEnd: number, bStart: number, bEnd: number): boolean =>
   aStart < bEnd && bStart < aEnd;
+
+// The current date and minutes-since-midnight in the clinic's timezone, so "is this slot in the
+// past?" does not depend on the server's timezone (Render runs in UTC).
+export const clinicNow = (timeZone: string): { dateStr: string; minutes: number } => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const get = (type: string) => parts.find((p) => p.type === type)!.value;
+  return {
+    dateStr: `${get('year')}-${get('month')}-${get('day')}`,
+    minutes: Number(get('hour')) * 60 + Number(get('minute')),
+  };
+};
+
+export interface SlotDoctor {
+  userId: string;
+  slotDuration: number;
+  workingHours: unknown;
+}
+
+export interface BusyInterval {
+  doctorId: string;
+  startTime: string;
+  endTime: string;
+}
+
+// Start times (minutes) of this doctor's slots on `date` that are inside working hours, start after
+// `afterMinutes`, and do not overlap any of the doctor's scheduled appointments.
+export const freeStartTimes = (doctor: SlotDoctor, date: Date, busy: BusyInterval[], afterMinutes = -1): number[] => {
+  const duration = doctor.slotDuration;
+  if (!(duration > 0)) return [];
+
+  const taken = busy
+    .filter((b) => b.doctorId === doctor.userId)
+    .map((b) => [timeToMinutes(b.startTime), timeToMinutes(b.endTime)] as const)
+    .filter((t): t is readonly [number, number] => t[0] !== null && t[1] !== null);
+
+  const free: number[] = [];
+  for (const range of getRangesForDate(doctor.workingHours, date)) {
+    for (let start = range.start; start + duration <= range.end; start += duration) {
+      if (start > afterMinutes && !taken.some(([s, e]) => overlaps(start, start + duration, s, e))) free.push(start);
+    }
+  }
+  return free;
+};
+
+export const unionSorted = (lists: number[][]): number[] =>
+  [...new Set(lists.flat())].sort((a, b) => a - b);

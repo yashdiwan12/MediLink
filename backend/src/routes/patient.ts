@@ -5,27 +5,43 @@ import { generatePreVisitSummary } from '../services/ai';
 import { createCalendarEvent, deleteCalendarEvent } from '../services/calendar';
 import { sendEmail } from '../services/email';
 import {
+  clinicNow,
   formatWorkingDays,
+  freeStartTimes,
   getRangesForDate,
   minutesToTime,
   overlaps,
   parseDateOnly,
   slotFitsWorkingHours,
   timeToMinutes,
-  todayUtc,
+  unionSorted,
 } from '../services/scheduling';
+import { CLINIC_TIMEZONE } from '../config';
 import { prisma } from '../db';
 
 const router = express.Router();
 
 router.use(authenticate, authorizeRole(['PATIENT']));
 
-// Error that maps to a client-facing HTTP status.
+// Error that maps to a client-facing HTTP status (extra fields are merged into the response body).
 class BookingError extends Error {
-  constructor(message: string, public status = 400) {
+  constructor(message: string, public status = 400, public extra: Record<string, unknown> = {}) {
     super(message);
   }
 }
+
+// The up-to-4 free start times (HH:MM) closest to the requested time, in clock order.
+const nearestFreeTimes = (times: number[], requested: number): string[] =>
+  [...times]
+    .sort((a, b) => Math.abs(a - requested) - Math.abs(b - requested))
+    .slice(0, 4)
+    .sort((a, b) => a - b)
+    .map(minutesToTime);
+
+const withSuggestions = (message: string, specialization: string, suggestions: string[]): string =>
+  suggestions.length
+    ? `${message}. Free ${specialization} times that day: ${suggestions.join(', ')}`
+    : `${message}. No ${specialization} doctor has a free slot that day`;
 
 const MAX_SYMPTOMS_LENGTH = 2000;
 
@@ -42,8 +58,9 @@ router.get('/doctors', async (req, res) => {
         }
       } : undefined,
       include: {
+        // Doctors' email addresses are not exposed to patients
         user: {
-          select: { id: true, name: true, email: true }
+          select: { id: true, name: true }
         }
       }
     });
@@ -51,6 +68,35 @@ router.get('/doctors', async (req, res) => {
     res.status(200).json({ doctors });
   } catch (error) {
     console.error('Error fetching doctors:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 1b. Free start times on a date: a time is offered only if at least one doctor works then,
+//     is not on leave, and has no overlapping appointment. Past times are never offered.
+router.get('/availability', async (req, res) => {
+  const date = parseDateOnly(req.query.date);
+  if (!date) return res.status(400).json({ error: 'date must be a valid date in YYYY-MM-DD format' });
+
+  try {
+    const now = clinicNow(CLINIC_TIMEZONE);
+    const today = parseDateOnly(now.dateStr)!;
+    if (date < today) return res.status(200).json({ date: req.query.date, slots: [] });
+
+    const doctors = await prisma.doctorProfile.findMany({
+      where: { leaves: { none: { date } } },
+      select: { userId: true, slotDuration: true, workingHours: true },
+    });
+    const busy = await prisma.appointment.findMany({
+      where: { appointmentDate: date, status: 'SCHEDULED', doctorId: { in: doctors.map((d) => d.userId) } },
+      select: { doctorId: true, startTime: true, endTime: true },
+    });
+
+    const after = date.getTime() === today.getTime() ? now.minutes : -1;
+    const slots = unionSorted(doctors.map((d) => freeStartTimes(d, date, busy, after))).map(minutesToTime);
+    res.status(200).json({ date: req.query.date, slots });
+  } catch (error) {
+    console.error('Error computing availability:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -128,10 +174,15 @@ router.post('/appointments', async (req, res) => {
     // ---- Validate input before spending an AI call ----
     const date = parseDateOnly(appointmentDate);
     if (!date) throw new BookingError('appointmentDate must be a valid date in YYYY-MM-DD format');
-    if (date < todayUtc()) throw new BookingError('Appointments cannot be booked in the past');
+    const now = clinicNow(CLINIC_TIMEZONE);
+    const today = parseDateOnly(now.dateStr)!;
+    if (date < today) throw new BookingError('Appointments cannot be booked in the past');
 
     const startMin = timeToMinutes(startTime);
     if (startMin === null) throw new BookingError('startTime must be a valid time in HH:MM (24-hour) format');
+    if (date.getTime() === today.getTime() && startMin <= now.minutes) {
+      throw new BookingError('That time has already passed today. Please choose a later time');
+    }
 
     if (typeof symptoms !== 'string' || !symptoms.trim()) throw new BookingError('Please describe your symptoms');
     if (symptoms.length > MAX_SYMPTOMS_LENGTH) throw new BookingError(`Symptoms must be at most ${MAX_SYMPTOMS_LENGTH} characters`);
@@ -172,13 +223,28 @@ router.post('/appointments', async (req, res) => {
         throw new BookingError('All doctors in this specialization are on leave on this date');
       }
 
+      // Closest free alternatives for this specialization that day (advisory, used in error messages)
+      const suggestAlternatives = async (): Promise<string[]> => {
+        const busyRows = await tx.appointment.findMany({
+          where: { appointmentDate: date, status: 'SCHEDULED', doctorId: { in: doctorsNotOnLeave.map((d) => d.userId) } },
+          select: { doctorId: true, startTime: true, endTime: true },
+        });
+        const after = date.getTime() === today.getTime() ? now.minutes : -1;
+        return nearestFreeTimes(unionSorted(doctorsNotOnLeave.map((d) => freeStartTimes(d, date, busyRows, after))), startMin);
+      };
+
       // 3. Keep doctors whose working hours fully contain the slot (slot length = doctor's slotDuration)
       const working = doctorsNotOnLeave
         .map((doc) => ({ doc, endMin: startMin + doc.slotDuration }))
         .filter(({ doc, endMin }) => slotFitsWorkingHours(getRangesForDate(doc.workingHours, date), startMin, endMin));
       if (working.length === 0) {
         const hours = doctorsNotOnLeave.map((d) => formatWorkingDays(d.workingHours)).join(' | ');
-        throw new BookingError(`${specialization} doctors are not working at ${startTime} on this date (working hours: ${hours})`);
+        const suggestions = await suggestAlternatives();
+        throw new BookingError(
+          withSuggestions(`${specialization} doctors are not working at ${startTime} on this date (working hours: ${hours})`, specialization, suggestions),
+          400,
+          { suggestedTimes: suggestions }
+        );
       }
 
       // 4. Serialise concurrent bookings: lock the candidate doctors' rows until commit so
@@ -205,7 +271,12 @@ router.post('/appointments', async (req, res) => {
         !existing.some((a) => a.doctorId === doc.userId && clashes(a, endMin))
       );
       if (!free) {
-        throw new BookingError('No doctors are available for this specialization at the selected time', 409);
+        const suggestions = await suggestAlternatives();
+        throw new BookingError(
+          withSuggestions('No doctors are available for this specialization at the selected time', specialization, suggestions),
+          409,
+          { suggestedTimes: suggestions }
+        );
       }
 
       // 7. A patient cannot hold two overlapping appointments
@@ -244,7 +315,8 @@ router.post('/appointments', async (req, res) => {
     // Async trigger for Google Calendar Sync
     createCalendarEvent(assignedDoctor.userId, {
       summary: `Medical Appointment with ${patientName || 'Patient'}`,
-      description: `Symptoms: ${symptoms}\nUrgency: ${aiSummary.urgencyLevel}\nChief Complaint: ${aiSummary.chiefComplaint}`,
+      // Deliberately no symptoms/urgency here: calendar events are visible to other apps and to the invited attendee.
+      description: 'Open MediLink for appointment details.',
       date: appointmentDate,
       startTime,
       endTime,
@@ -268,7 +340,8 @@ router.post('/appointments', async (req, res) => {
       sendEmail(
         assignedDoctor.user.email,
         'New Appointment Booked',
-        `Hello Dr. ${assignedDoctor.user.name},\n\nA new appointment has been booked.\nPatient: ${patientName || 'Patient'}\nDate: ${appointmentDate}\nTime: ${startTime} - ${endTime}\nChief Complaint: ${aiSummary.chiefComplaint}\nUrgency: ${aiSummary.urgencyLevel}`
+        // Clinical details (complaint, urgency) stay in the app; email is not a private channel.
+        `Hello Dr. ${assignedDoctor.user.name},\n\nA new appointment has been booked.\nPatient: ${patientName || 'Patient'}\nDate: ${appointmentDate}\nTime: ${startTime} - ${endTime}\n\nLog in to MediLink to see the details.`
       ),
     ]);
 
@@ -280,7 +353,7 @@ router.post('/appointments', async (req, res) => {
     });
   } catch (error: any) {
     if (error instanceof BookingError) {
-      return res.status(error.status).json({ error: error.message });
+      return res.status(error.status).json({ error: error.message, ...error.extra });
     }
     console.error('Booking Error:', error);
     res.status(500).json({ error: 'Internal server error' });

@@ -1,14 +1,40 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import api from '../api';
 import { Info, Calendar as CalendarIcon, Clock } from 'lucide-react';
 
+// Today's date as YYYY-MM-DD in the browser's local timezone (toISOString would give the UTC date).
+const todayLocal = () => new Date().toLocaleDateString('en-CA');
+
+// "14:30" -> "2:30 PM"
+const formatTime = (t: string) => {
+  const [h, m] = t.split(':').map(Number);
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+};
+
 const PatientDashboard = () => {
-  const [form, setForm] = useState({ 
+  const [form, setForm] = useState({
     date: '', time: '', symptoms: '',
     patientName: '', patientAge: '', patientGender: '', patientPhone: ''
   });
   const [booking, setBooking] = useState(false);
   const [msg, setMsg] = useState({ text: '', type: '' });
+  const [slots, setSlots] = useState<string[]>([]);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+
+  const loadSlots = useCallback(async (date: string) => {
+    if (!date) { setSlots([]); return; }
+    setSlotsLoading(true);
+    try {
+      const res = await api.get('/patient/availability', { params: { date } });
+      setSlots(res.data.slots);
+    } catch {
+      setSlots([]);
+    } finally {
+      setSlotsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadSlots(form.date); }, [form.date, loadSlots]);
 
   const handleBook = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,8 +62,10 @@ const PatientDashboard = () => {
         : ' A confirmation email is on its way.';
       setMsg({ text: `Success! Our AI analyzed your symptoms, categorized you under ${aiSpecialization}, and booked you with Dr. ${assignedDoctorName}.${emailNote}`, type: 'success' });
       setForm({ date: '', time: '', symptoms: '', patientName: '', patientAge: '', patientGender: '', patientPhone: '' });
+      setSlots([]);
     } catch (err: any) {
       setMsg({ text: err.response?.data?.error || 'Booking failed. Please try again.', type: 'error' });
+      loadSlots(form.date); // the slot may have just been taken; show what is free now
     } finally {
       setBooking(false);
     }
@@ -94,28 +122,26 @@ const PatientDashboard = () => {
                 <CalendarIcon size={16} /> Date
               </label>
               <input className="form-control" type="date" required
-                min={new Date().toISOString().split('T')[0]}
-                value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} />
+                min={todayLocal()}
+                value={form.date} onChange={e => setForm({ ...form, date: e.target.value, time: '' })} />
             </div>
             <div className="form-group" style={{ margin: 0 }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Clock size={16} /> Time
               </label>
-              <select className="form-control" required
+              <select className="form-control" required disabled={!form.date || slotsLoading || slots.length === 0}
                 value={form.time} onChange={e => setForm({ ...form, time: e.target.value })}>
-                <option value="">Select a time</option>
-                {/* 9:00 AM - 4:30 PM in 30-minute steps, matching the default 9-5 working hours */}
-                {Array.from({ length: 16 }).map((_, i) => {
-                  const hour = Math.floor(i / 2) + 9;
-                  const mins = i % 2 === 0 ? '00' : '30';
-                  const isPM = hour >= 12;
-                  const displayHour = hour > 12 ? hour - 12 : hour;
-                  const ampm = isPM ? 'PM' : 'AM';
-                  const timeValue = `${String(hour).padStart(2, '0')}:${mins}`;
-                  const timeDisplay = `${displayHour}:${mins} ${ampm}`;
-                  return <option key={timeValue} value={timeValue}>{timeDisplay}</option>;
-                })}
+                <option value="">
+                  {!form.date ? 'Pick a date first' : slotsLoading ? 'Checking availability...' : slots.length === 0 ? 'No doctors available' : 'Select a time'}
+                </option>
+                {/* Only times when at least one doctor is working, not on leave and free */}
+                {slots.map(t => <option key={t} value={t}>{formatTime(t)}</option>)}
               </select>
+              {form.date && !slotsLoading && slots.length === 0 && (
+                <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 6 }}>
+                  No doctors are available on this date. Please choose another day.
+                </p>
+              )}
             </div>
           </div>
 

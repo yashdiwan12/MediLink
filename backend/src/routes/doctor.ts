@@ -9,17 +9,63 @@ const router = express.Router();
 // All routes here require DOCTOR role
 router.use(authenticate, authorizeRole(['DOCTOR']));
 
-// Get Doctor's Appointment Schedule
+// Get Doctor's Appointment Schedule.
+// Need-to-know: a doctor sees the clinical context for their own appointments (name, age, gender,
+// symptoms) but not the patient's phone or email. Those are only reachable through the logged
+// emergency-contact endpoint below.
 router.get('/appointments', async (req, res) => {
   const doctorId = req.user!.id;
   try {
     const appointments = await prisma.appointment.findMany({
       where: { doctorId },
-      include: { patient: { select: { id: true, name: true, email: true } } },
+      omit: { patientPhone: true },
+      include: { patient: { select: { id: true, name: true } } },
       orderBy: { appointmentDate: 'asc' },
     });
     res.status(200).json({ appointments });
   } catch (error) {
+    console.error('Error fetching doctor appointments:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Emergency contact details for a patient. Every successful lookup is written to the audit log
+// first, and nothing is returned if the log entry cannot be saved.
+router.get('/appointments/:appointmentId/emergency-contact', async (req, res) => {
+  const { appointmentId } = req.params;
+  const doctorId = req.user!.id;
+
+  try {
+    const appointment = await prisma.appointment.findUnique({
+      where: { id: appointmentId },
+      select: {
+        doctorId: true,
+        status: true,
+        patientName: true,
+        patientPhone: true,
+        patient: { select: { name: true, email: true } },
+      },
+    });
+
+    if (!appointment || appointment.doctorId !== doctorId) {
+      return res.status(404).json({ error: 'Appointment not found or unauthorized' });
+    }
+    if (appointment.status === 'CANCELLED') {
+      return res.status(403).json({ error: 'Contact details are not available for cancelled appointments' });
+    }
+
+    await prisma.accessLog.create({
+      data: { actorId: doctorId, action: 'EMERGENCY_CONTACT_VIEW', appointmentId },
+    });
+
+    res.status(200).json({
+      patientName: appointment.patientName || appointment.patient.name,
+      phone: appointment.patientPhone,
+      email: appointment.patient.email,
+      notice: 'This access has been recorded in the audit log.',
+    });
+  } catch (error) {
+    console.error('Emergency contact error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -38,7 +84,7 @@ router.post('/appointments/:appointmentId/post-visit', async (req, res) => {
     // Verify the appointment belongs to this doctor
     const appointment = await prisma.appointment.findUnique({
       where: { id: appointmentId },
-      include: { patient: true }
+      include: { patient: { select: { name: true, email: true } } }
     });
 
     if (!appointment || appointment.doctorId !== doctorId) {
@@ -55,6 +101,7 @@ router.post('/appointments/:appointmentId/post-visit', async (req, res) => {
     // Update appointment
     const updatedAppointment = await prisma.appointment.update({
       where: { id: appointmentId },
+      omit: { patientPhone: true },
       data: {
         clinicalNotes,
         patientSummary: aiSummary.patientSummary,

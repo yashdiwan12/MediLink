@@ -12,6 +12,8 @@ A full-stack, AI-powered healthcare appointment platform featuring separate port
 - **Email via Resend**: Database-backed email queue with immediate dispatch, exponential-backoff retries, and the provider's error stored on each failed row. Admins see delivery counts and can retry failures from the dashboard.
 - **Medication Reminders**: Daily reminders only for medications whose prescribed course is still running.
 - **Google Calendar OAuth 2.0**: Doctors connect their calendar from the dashboard; appointments sync at the booked clinic-local time.
+- **Availability-aware booking**: The time picker only offers times when at least one doctor works, is not on leave, and has no overlapping appointment (past times in the clinic timezone are never offered). If the AI-chosen specialization is busy, the error lists the nearest free times.
+- **Privacy by default**: Doctors see only the clinical context for their own appointments (name, age, gender, symptoms), never the patient's phone or email. Contact details are available only through an emergency lookup that is written to an audit log. Doctors' emails are not exposed to patients, and emails and calendar events carry no symptoms or urgency.
 - **Password reset**: "Forgot password?" emails a signed, single-use link that expires in 30 minutes; no extra database table is needed.
 - **Locked-down signup**: Public signup creates `PATIENT` or `DOCTOR` accounts only. Admins are created with the seed script.
 
@@ -113,16 +115,19 @@ Respond STRICTLY with valid JSON in the following format...
 
 ### Patient
 - `POST /api/patient/appointments`: Book an appointment (triggers AI triage). Body: `appointmentDate` (`YYYY-MM-DD`), `startTime` (`HH:MM`), `symptoms`, plus patient details. The end time is derived from the assigned doctor's slot duration. Returns 400 for invalid or out-of-hours slots and 409 when no doctor is free.
+- `GET /api/patient/availability?date=YYYY-MM-DD`: Free start times for that date (a time is listed only if a doctor is working, not on leave and not already booked).
 - `PATCH /api/patient/appointments/:id/cancel`: Cancel booking.
 - `GET /api/patient/appointments`: View personal appointments.
 
 ### Doctor
-- `GET /api/doctor/appointments`: View schedule.
+- `GET /api/doctor/appointments`: View schedule (no patient phone or email).
+- `GET /api/doctor/appointments/:id/emergency-contact`: Patient phone and email for an active or completed appointment of that doctor. Every lookup is recorded in the audit log.
 - `POST /api/doctor/appointments/:id/post-visit`: Submit notes, generate AI summary, complete appointment.
 
 ### Admin
 - `POST /api/admin/doctors/:userId/profile`: Manage doctor profiles (`specialization`, `slotDuration`, `workingHours`).
 - `POST /api/admin/doctors/:profileId/leaves`: Mark doctor on leave (auto-cancels conflicting appointments).
+- `GET /api/admin/access-logs`: Audit trail of emergency-contact lookups (who, when, which appointment).
 - `GET /api/admin/emails`: Email delivery counts plus recent failed/retrying emails with the provider error.
 - `POST /api/admin/emails/:id/retry`: Re-queue a failed email.
 

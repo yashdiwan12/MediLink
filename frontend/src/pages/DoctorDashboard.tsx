@@ -13,8 +13,12 @@ interface Appointment {
   chiefComplaint: string | null;
   suggestedQuestions: string[] | null;
   clinicalNotes: string | null;
-  patient: { id: string; name: string; email: string };
+  patientAge: number | null;
+  patientGender: string | null;
+  patient: { id: string; name: string };
 }
+
+interface EmergencyContact { patientName: string; phone: string | null; email: string }
 
 const URGENCY_BADGE: Record<string, string> = {
   High: 'badge-red', Medium: 'badge-orange', Low: 'badge-green',
@@ -31,6 +35,7 @@ const DoctorDashboard = () => {
   const [notesForm, setNotesForm] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState<string | null>(null);
   const [msg, setMsg] = useState<Record<string, { text: string; type: string }>>({});
+  const [emergency, setEmergency] = useState<Record<string, EmergencyContact | 'error'>>({});
   const [calendar, setCalendar] = useState<{ hasProfile: boolean; connected: boolean } | null>(null);
   const [calendarBusy, setCalendarBusy] = useState(false);
   const [calendarNotice, setCalendarNotice] = useState<{ text: string; type: string } | null>(null);
@@ -59,6 +64,17 @@ const DoctorDashboard = () => {
       window.history.replaceState({}, '', window.location.pathname);
     }
   }, []);
+
+  // Patient phone/email are private; this lookup is written to an audit log on the server.
+  const revealEmergencyContact = async (apptId: string) => {
+    if (!window.confirm('Show this patient\'s emergency contact details? This access is recorded in an audit log and should only be used in an emergency.')) return;
+    try {
+      const res = await api.get(`/doctor/appointments/${apptId}/emergency-contact`);
+      setEmergency(prev => ({ ...prev, [apptId]: res.data }));
+    } catch {
+      setEmergency(prev => ({ ...prev, [apptId]: 'error' }));
+    }
+  };
 
   const connectCalendar = async () => {
     setCalendarBusy(true);
@@ -146,7 +162,33 @@ const DoctorDashboard = () => {
             <div>
               <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 4 }}>Patient Symptoms</div>
               <p style={{ fontSize: '0.875rem' }}>{appt.symptoms}</p>
+              {(appt.patientAge != null || appt.patientGender) && (
+                <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                  {[appt.patientAge != null && `${appt.patientAge} yrs`, appt.patientGender].filter(Boolean).join(' · ')}
+                </p>
+              )}
             </div>
+
+            {/* Emergency contact (private, audited) */}
+            {appt.status !== 'CANCELLED' && (
+              <div>
+                {emergency[appt.id] && emergency[appt.id] !== 'error' ? (
+                  <div className="alert alert-info" style={{ fontSize: '0.85rem' }}>
+                    <strong>Emergency contact:</strong> {(emergency[appt.id] as EmergencyContact).phone || 'no phone on file'} · {(emergency[appt.id] as EmergencyContact).email}
+                    <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: 2 }}>This access has been recorded.</div>
+                  </div>
+                ) : (
+                  <>
+                    <button className="btn btn-ghost btn-sm" onClick={() => revealEmergencyContact(appt.id)}>
+                      Emergency contact details
+                    </button>
+                    {emergency[appt.id] === 'error' && (
+                      <span style={{ color: 'var(--red, #b91c1c)', fontSize: '0.8rem', marginLeft: 8 }}>Could not load contact details.</span>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
 
             {/* AI pre-visit summary */}
             {appt.chiefComplaint && (

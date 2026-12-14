@@ -76,17 +76,8 @@ const DashboardLayout = () => {
       </main>
 
       {/* Footer */}
-      <footer className="w-full py-6 px-gutter-md flex flex-col md:flex-row justify-between items-center gap-8 bg-surface-container-highest dark:bg-inverse-surface border-t border-outline-variant dark:border-outline mt-auto">
+      <footer className="w-full py-6 px-gutter-md flex items-center bg-surface-container-highest dark:bg-inverse-surface border-t border-outline-variant dark:border-outline mt-auto">
         <div className="text-headline-sm font-headline-sm font-bold text-primary">MediLink</div>
-        <div className="flex flex-wrap justify-center gap-6">
-          <a className="text-label-md font-label-md text-on-surface-variant dark:text-surface-variant hover:text-primary transition-colors hover:underline decoration-primary" href="#">Privacy Policy</a>
-          <a className="text-label-md font-label-md text-on-surface-variant dark:text-surface-variant hover:text-primary transition-colors hover:underline decoration-primary" href="#">Terms of Service</a>
-          <a className="text-label-md font-label-md text-on-surface-variant dark:text-surface-variant hover:text-primary transition-colors hover:underline decoration-primary" href="#">Contact Support</a>
-          <a className="text-label-md font-label-md text-on-surface-variant dark:text-surface-variant hover:text-primary transition-colors hover:underline decoration-primary" href="#">Clinic Locations</a>
-        </div>
-        <div className="text-body-md font-body-md text-on-surface-variant dark:text-surface-variant text-center md:text-right">
-          © 2024 MediLink Healthcare Systems. All rights reserved.
-        </div>
       </footer>
     </div>
   );

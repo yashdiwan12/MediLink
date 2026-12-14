@@ -87,6 +87,17 @@ model Appointment {
   updatedAt         DateTime          @updatedAt
 }
 
+// Audit trail for access to sensitive patient data (e.g. emergency contact lookups).
+model AccessLog {
+  id            String   @id @default(uuid())
+  actorId       String
+  action        String
+  appointmentId String?
+  createdAt     DateTime @default(now())
+
+  @@index([actorId, createdAt])
+}
+
 model EmailQueue {
   id        String   @id @default(uuid())
   to        String

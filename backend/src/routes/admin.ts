@@ -3,7 +3,8 @@ import { authenticate, authorizeRole } from '../middleware/auth';
 import { prisma } from '../db';
 import { sendEmail, processEmailQueue } from '../services/email';
 import { deleteCalendarEvent } from '../services/calendar';
-import { parseDateOnly, todayUtc, validateWorkingHours } from '../services/scheduling';
+import { clinicNow, parseDateOnly, validateWorkingHours } from '../services/scheduling';
+import { CLINIC_TIMEZONE } from '../config';
 
 const router = express.Router();
 
@@ -66,7 +67,9 @@ router.post('/doctors/:profileId/leaves', async (req, res) => {
 
   const leaveDate = parseDateOnly(date);
   if (!leaveDate) return res.status(400).json({ error: 'date must be a valid date in YYYY-MM-DD format' });
-  if (leaveDate < todayUtc()) return res.status(400).json({ error: 'Leave cannot be added for a past date' });
+  if (leaveDate < parseDateOnly(clinicNow(CLINIC_TIMEZONE).dateStr)!) {
+    return res.status(400).json({ error: 'Leave cannot be added for a past date' });
+  }
 
   try {
     const profile = await prisma.doctorProfile.findUnique({ where: { id: profileId } });
@@ -152,6 +155,24 @@ router.get('/emails', async (req, res) => {
     res.status(200).json({ counts, problems });
   } catch (error) {
     console.error('Error fetching email status:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// 5. Audit trail: who looked at sensitive patient data (most recent 100)
+router.get('/access-logs', async (req, res) => {
+  try {
+    const logs = await prisma.accessLog.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+    const actors = await prisma.user.findMany({
+      where: { id: { in: [...new Set(logs.map((l) => l.actorId))] } },
+      select: { id: true, name: true, role: true },
+    });
+    const byId = new Map(actors.map((a) => [a.id, a]));
+    res.status(200).json({
+      logs: logs.map((l) => ({ ...l, actor: byId.get(l.actorId) ?? null })),
+    });
+  } catch (error) {
+    console.error('Error fetching access logs:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
