@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
 
@@ -148,9 +149,9 @@ const Login = () => {
                     Password
                   </label>
                   {isLogin && (
-                    <a href="#" className="font-label-md text-label-md text-primary hover:text-primary-fixed-variant transition-colors text-sm">
+                    <Link to="/forgot-password" className="font-label-md text-label-md text-primary hover:text-primary-fixed-variant transition-colors text-sm">
                       Forgot password?
-                    </a>
+                    </Link>
                   )}
                 </div>
                 <div className="relative">

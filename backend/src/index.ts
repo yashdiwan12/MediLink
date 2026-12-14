@@ -14,6 +14,9 @@ dotenv.config();
 getJwtSecret(); // fail fast at startup if JWT_SECRET is missing in production
 
 const app = express();
+// Render (and most hosts) sit behind one reverse proxy; without this every request appears to
+// come from the proxy's IP and per-IP rate limits would apply to all users together.
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 
 app.use(cors());

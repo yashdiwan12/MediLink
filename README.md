@@ -12,6 +12,7 @@ A full-stack, AI-powered healthcare appointment platform featuring separate port
 - **Email via Resend**: Database-backed email queue with immediate dispatch, exponential-backoff retries, and the provider's error stored on each failed row. Admins see delivery counts and can retry failures from the dashboard.
 - **Medication Reminders**: Daily reminders only for medications whose prescribed course is still running.
 - **Google Calendar OAuth 2.0**: Doctors connect their calendar from the dashboard; appointments sync at the booked clinic-local time.
+- **Password reset**: "Forgot password?" emails a signed, single-use link that expires in 30 minutes; no extra database table is needed.
 - **Locked-down signup**: Public signup creates `PATIENT` or `DOCTOR` accounts only. Admins are created with the seed script.
 
 ## Setup Guide
@@ -107,6 +108,8 @@ Respond STRICTLY with valid JSON in the following format...
 ### Auth
 - `POST /api/auth/signup`: Register a `PATIENT` or `DOCTOR` (admin signup is rejected with 403).
 - `POST /api/auth/login`: Authenticate and receive JWT.
+- `POST /api/auth/forgot-password`: Email a password reset link (always returns the same response, so accounts cannot be discovered; rate limited per IP and per address).
+- `POST /api/auth/reset-password`: Set a new password using the emailed token (valid 30 minutes, single use).
 
 ### Patient
 - `POST /api/patient/appointments`: Book an appointment (triggers AI triage). Body: `appointmentDate` (`YYYY-MM-DD`), `startTime` (`HH:MM`), `symptoms`, plus patient details. The end time is derived from the assigned doctor's slot duration. Returns 400 for invalid or out-of-hours slots and 409 when no doctor is free.
