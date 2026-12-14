@@ -82,7 +82,9 @@ const processBatch = async () => {
     if (result.ok) {
       await prisma.emailQueue.update({
         where: { id: email.id },
-        data: { status: 'SENT', sentAt: new Date(), providerId: result.id, lastError: null },
+        // The body is dropped once delivered: the queue keeps who/what/when for troubleshooting, but
+        // not a plaintext copy of every message (reset links, appointment details) in the database.
+        data: { status: 'SENT', sentAt: new Date(), providerId: result.id, lastError: null, text: '[body removed after delivery]', html: null },
       });
     } else {
       const retries = email.retries + 1;

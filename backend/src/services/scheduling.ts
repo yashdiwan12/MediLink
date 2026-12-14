@@ -130,3 +130,34 @@ export const freeStartTimes = (doctor: SlotDoctor, date: Date, busy: BusyInterva
 
 export const unionSorted = (lists: number[][]): number[] =>
   [...new Set(lists.flat())].sort((a, b) => a - b);
+
+// Minutes from clinic "now" until an appointment starts (zero or negative once it has started).
+export const minutesUntil = (date: Date, startMin: number, now: { dateStr: string; minutes: number }): number => {
+  const days = Math.round((date.getTime() - parseDateOnly(now.dateStr)!.getTime()) / 86_400_000);
+  return days * 1440 + startMin - now.minutes;
+};
+
+export type ChangeCheck = { ok: true } | { ok: false; status: number; message: string };
+
+// Can the patient still reschedule/cancel? Normal appointments close `cutoffHours` before the start;
+// High-urgency (emergency) appointments stay changeable until they actually start.
+export const checkCanChange = (
+  appt: { status: string; appointmentDate: Date; startTime: string; urgencyLevel: string | null },
+  now: { dateStr: string; minutes: number },
+  cutoffHours: number
+): ChangeCheck => {
+  if (appt.status !== 'SCHEDULED') return { ok: false, status: 400, message: 'Only scheduled appointments can be changed' };
+  const startMin = timeToMinutes(appt.startTime);
+  if (startMin === null) return { ok: false, status: 400, message: 'This appointment has an invalid start time' };
+  const until = minutesUntil(appt.appointmentDate, startMin, now);
+  if (until <= 0) return { ok: false, status: 400, message: 'This appointment has already started' };
+  if (appt.urgencyLevel?.toLowerCase() === 'high') return { ok: true };
+  if (until < cutoffHours * 60) {
+    return {
+      ok: false,
+      status: 403,
+      message: `Appointments can only be changed up to ${cutoffHours} hours before they start. Please contact the clinic.`,
+    };
+  }
+  return { ok: true };
+};

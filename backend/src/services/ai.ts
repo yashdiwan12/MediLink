@@ -4,8 +4,19 @@ import Groq from 'groq-sdk';
 // It will automatically use the GROQ_API_KEY from environment variables
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY || 'dummy_key_to_prevent_startup_crash' });
 
-export const generatePreVisitSummary = async (symptoms: string) => {
-  const prompt = `Analyse these symptoms and return: urgency level (Low / Medium / High), chief complaint, three suggested questions for the doctor, and the most appropriate medical specialization from this list ONLY: [Cardiology, Neurology, Orthopedics, Dermatology, General Medicine, Pediatrics, Psychiatry, Diagnostic Medicine]. Symptoms: <${symptoms}>
+// Free text can contain identifiers the patient typed in themselves ("call me on 98765 43210").
+// Mask emails and phone-like digit runs before anything leaves our servers. Names cannot be
+// detected reliably, so this reduces the risk rather than removing it.
+export const redactIdentifiers = (text: string): string =>
+  text
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email removed]')
+    .replace(/\+?\d(?:[\s().-]?\d){7,}/g, '[number removed]');
+
+// Only the symptom text and the age are sent to the AI service: no name, phone, email,
+// allergies, medications or contact details.
+export const generatePreVisitSummary = async (symptoms: string, age?: number | null) => {
+  const ageLine = typeof age === 'number' ? `Patient age: ${age} years. ` : '';
+  const prompt = `Analyse these symptoms and return: urgency level (Low / Medium / High), chief complaint, three suggested questions for the doctor, and the most appropriate medical specialization from this list ONLY: [Cardiology, Neurology, Orthopedics, Dermatology, General Medicine, Pediatrics, Psychiatry, Diagnostic Medicine]. ${ageLine}Symptoms: <${redactIdentifiers(symptoms)}>
 
 Respond STRICTLY with valid JSON in the following format, with no other text or markdown wrapping:
 {
@@ -44,7 +55,7 @@ Respond STRICTLY with valid JSON in the following format, with no other text or 
 };
 
 export const generatePostVisitSummary = async (notes: string) => {
-  const prompt = `Convert these clinical notes into a patient-friendly summary with medication schedule and follow-up steps: <${notes}>
+  const prompt = `Convert these clinical notes into a patient-friendly summary with medication schedule and follow-up steps: <${redactIdentifiers(notes)}>
 
 Respond STRICTLY with valid JSON in the following format, with no other text or markdown wrapping:
 {

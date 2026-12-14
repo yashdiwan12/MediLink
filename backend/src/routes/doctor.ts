@@ -2,6 +2,8 @@ import express from 'express';
 import { authenticate, authorizeRole } from '../middleware/auth';
 import { generatePostVisitSummary } from '../services/ai';
 import { sendEmail } from '../services/email';
+import { decryptField } from '../services/crypto';
+import { FRONTEND_URL } from '../config';
 import { prisma } from '../db';
 
 const router = express.Router();
@@ -18,7 +20,7 @@ router.get('/appointments', async (req, res) => {
   try {
     const appointments = await prisma.appointment.findMany({
       where: { doctorId },
-      omit: { patientPhone: true },
+      omit: { patientPhone: true, emergencyContactName: true, emergencyContactPhone: true },
       include: { patient: { select: { id: true, name: true } } },
       orderBy: { appointmentDate: 'asc' },
     });
@@ -43,6 +45,8 @@ router.get('/appointments/:appointmentId/emergency-contact', async (req, res) =>
         status: true,
         patientName: true,
         patientPhone: true,
+        emergencyContactName: true,
+        emergencyContactPhone: true,
         patient: { select: { name: true, email: true } },
       },
     });
@@ -60,8 +64,11 @@ router.get('/appointments/:appointmentId/emergency-contact', async (req, res) =>
 
     res.status(200).json({
       patientName: appointment.patientName || appointment.patient.name,
-      phone: appointment.patientPhone,
+      phone: decryptField(appointment.patientPhone),
       email: appointment.patient.email,
+      emergencyContact: appointment.emergencyContactName && appointment.emergencyContactPhone
+        ? { name: appointment.emergencyContactName, phone: decryptField(appointment.emergencyContactPhone) }
+        : null,
       notice: 'This access has been recorded in the audit log.',
     });
   } catch (error) {
@@ -101,7 +108,7 @@ router.post('/appointments/:appointmentId/post-visit', async (req, res) => {
     // Update appointment
     const updatedAppointment = await prisma.appointment.update({
       where: { id: appointmentId },
-      omit: { patientPhone: true },
+      omit: { patientPhone: true, emergencyContactName: true, emergencyContactPhone: true },
       data: {
         clinicalNotes,
         patientSummary: aiSummary.patientSummary,
@@ -111,9 +118,11 @@ router.post('/appointments/:appointmentId/post-visit', async (req, res) => {
     });
 
     // Send email to patient with the summary
-    const emailSubject = `Your Visit Summary with Doctor`;
-    const emailText = `Hello ${appointment.patient.name},\n\nHere is a summary of your recent visit:\n\n${aiSummary.patientSummary}\n\nMedication Schedule:\n${JSON.stringify(aiSummary.medicationSchedule, null, 2)}`;
-    
+    // Email is not a private channel, so it carries no diagnosis or medication details: the
+    // patient reads the summary after logging in.
+    const emailSubject = `Your Visit Summary is Ready`;
+    const emailText = `Hello ${appointment.patient.name},\n\nYour visit summary and medication schedule are ready. For your privacy they are not included in this email.\n\nLog in to MediLink and open My Appointments to read them: ${FRONTEND_URL}/patient/appointments`;
+
     const patientEmailQueued = await sendEmail(appointment.patient.email, emailSubject, emailText);
 
     res.status(200).json({

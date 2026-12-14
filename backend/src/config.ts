@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { createHash } from 'crypto';
 
 const isProduction = () => process.env.NODE_ENV === 'production';
 
@@ -19,3 +20,26 @@ export const CLINIC_TIMEZONE = process.env.CLINIC_TIMEZONE || 'Asia/Kolkata';
 export const FRONTEND_URL = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
 
 export const MAIL_FROM = process.env.MAIL_FROM || 'MediLink <onboarding@resend.dev>';
+
+// Patients can reschedule or cancel a normal appointment until this many hours before it starts
+// (clinics typically use 2 to 24). High-urgency appointments are exempt. Set CHANGE_CUTOFF_HOURS to override.
+export const CHANGE_CUTOFF_HOURS = (() => {
+  const hours = Number(process.env.CHANGE_CUTOFF_HOURS);
+  return process.env.CHANGE_CUTOFF_HOURS && Number.isFinite(hours) && hours >= 0 && hours <= 168 ? hours : 24;
+})();
+
+// AES-256 key (32 bytes, base64) for phone numbers stored in the database.
+// Generate one with: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+export const getPhoneEncryptionKey = (): Buffer => {
+  const raw = process.env.PHONE_ENCRYPTION_KEY;
+  if (raw) {
+    const key = Buffer.from(raw, 'base64');
+    if (key.length !== 32) throw new Error('PHONE_ENCRYPTION_KEY must be 32 bytes, base64-encoded');
+    return key;
+  }
+  if (isProduction()) {
+    throw new Error('PHONE_ENCRYPTION_KEY must be set in production');
+  }
+  console.warn('PHONE_ENCRYPTION_KEY is not set; using an insecure development key.');
+  return createHash('sha256').update('dev_only_insecure_phone_key').digest();
+};

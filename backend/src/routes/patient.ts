@@ -1,49 +1,48 @@
 import express from 'express';
-import { Prisma } from '@prisma/client';
 import { authenticate, authorizeRole } from '../middleware/auth';
 import { generatePreVisitSummary } from '../services/ai';
 import { createCalendarEvent, deleteCalendarEvent } from '../services/calendar';
 import { sendEmail } from '../services/email';
+import { BookingError, parseRequestedSlot, reserveSlot } from '../services/booking';
+import { encryptField } from '../services/crypto';
 import {
+  checkCanChange,
   clinicNow,
-  formatWorkingDays,
   freeStartTimes,
-  getRangesForDate,
   minutesToTime,
-  overlaps,
   parseDateOnly,
-  slotFitsWorkingHours,
-  timeToMinutes,
   unionSorted,
 } from '../services/scheduling';
-import { CLINIC_TIMEZONE } from '../config';
+import { CHANGE_CUTOFF_HOURS, CLINIC_TIMEZONE } from '../config';
 import { prisma } from '../db';
 
 const router = express.Router();
 
 router.use(authenticate, authorizeRole(['PATIENT']));
 
-// Error that maps to a client-facing HTTP status (extra fields are merged into the response body).
-class BookingError extends Error {
-  constructor(message: string, public status = 400, public extra: Record<string, unknown> = {}) {
-    super(message);
-  }
-}
-
-// The up-to-4 free start times (HH:MM) closest to the requested time, in clock order.
-const nearestFreeTimes = (times: number[], requested: number): string[] =>
-  [...times]
-    .sort((a, b) => Math.abs(a - requested) - Math.abs(b - requested))
-    .slice(0, 4)
-    .sort((a, b) => a - b)
-    .map(minutesToTime);
-
-const withSuggestions = (message: string, specialization: string, suggestions: string[]): string =>
-  suggestions.length
-    ? `${message}. Free ${specialization} times that day: ${suggestions.join(', ')}`
-    : `${message}. No ${specialization} doctor has a free slot that day`;
-
 const MAX_SYMPTOMS_LENGTH = 2000;
+const MAX_NOTE_LENGTH = 500;
+
+// Patients never get phone numbers back from the API (they are stored encrypted and only the
+// audited emergency lookup decrypts them).
+const NO_PHONES = { patientPhone: true, emergencyContactPhone: true } as const;
+
+// Optional free-text field: blank -> null, otherwise trimmed and length-limited.
+const optionalText = (value: unknown, label: string, max: number): string | null => {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') throw new BookingError(`${label} must be text`);
+  const text = value.trim();
+  if (text.length > max) throw new BookingError(`${label} must be at most ${max} characters`);
+  return text || null;
+};
+
+const optionalPhone = (value: unknown, label: string): string | null => {
+  const phone = optionalText(value, label, 10);
+  if (phone !== null && !/^[0-9]{10}$/.test(phone)) throw new BookingError(`${label} must be exactly 10 digits`);
+  return phone;
+};
+
+const dateString = (d: Date) => d.toISOString().split('T')[0];
 
 // 1. Search Doctors by Specialization
 router.get('/doctors', async (req, res) => {
@@ -74,21 +73,43 @@ router.get('/doctors', async (req, res) => {
 
 // 1b. Free start times on a date: a time is offered only if at least one doctor works then,
 //     is not on leave, and has no overlapping appointment. Past times are never offered.
+//     With ?appointmentId= (rescheduling) only that appointment's specialization is considered
+//     and the appointment's own current slot counts as free.
 router.get('/availability', async (req, res) => {
   const date = parseDateOnly(req.query.date);
   if (!date) return res.status(400).json({ error: 'date must be a valid date in YYYY-MM-DD format' });
 
   try {
+    let specialization: string | undefined;
+    let excludeId: string | undefined;
+    if (req.query.appointmentId !== undefined) {
+      const appt = await prisma.appointment.findUnique({
+        where: { id: String(req.query.appointmentId) },
+        select: { patientId: true, doctor: { select: { doctorProfile: { select: { specialization: true } } } } },
+      });
+      if (!appt || appt.patientId !== req.user!.id) return res.status(404).json({ error: 'Not found' });
+      specialization = appt.doctor.doctorProfile?.specialization;
+      excludeId = String(req.query.appointmentId);
+    }
+
     const now = clinicNow(CLINIC_TIMEZONE);
     const today = parseDateOnly(now.dateStr)!;
     if (date < today) return res.status(200).json({ date: req.query.date, slots: [] });
 
     const doctors = await prisma.doctorProfile.findMany({
-      where: { leaves: { none: { date } } },
+      where: {
+        leaves: { none: { date } },
+        ...(specialization ? { specialization: { contains: specialization, mode: 'insensitive' as const } } : {}),
+      },
       select: { userId: true, slotDuration: true, workingHours: true },
     });
     const busy = await prisma.appointment.findMany({
-      where: { appointmentDate: date, status: 'SCHEDULED', doctorId: { in: doctors.map((d) => d.userId) } },
+      where: {
+        ...(excludeId ? { id: { not: excludeId } } : {}),
+        appointmentDate: date,
+        status: 'SCHEDULED',
+        doctorId: { in: doctors.map((d) => d.userId) },
+      },
       select: { doctorId: true, startTime: true, endTime: true },
     });
 
@@ -101,26 +122,31 @@ router.get('/availability', async (req, res) => {
   }
 });
 
-// 2. Get Patient's Own Appointments
+// 2. Get Patient's Own Appointments (with whether each can still be rescheduled/cancelled)
 router.get('/appointments', async (req, res) => {
   const patientId = req.user!.id;
   try {
     const appointments = await prisma.appointment.findMany({
       where: { patientId },
+      omit: NO_PHONES,
       include: {
         doctor: { select: { id: true, name: true } },
       },
       orderBy: { appointmentDate: 'desc' },
       take: 100,
     });
-    res.status(200).json({ appointments });
+    const now = clinicNow(CLINIC_TIMEZONE);
+    res.status(200).json({
+      appointments: appointments.map((a) => ({ ...a, canModify: checkCanChange(a, now, CHANGE_CUTOFF_HOURS).ok })),
+      changeCutoffHours: CHANGE_CUTOFF_HOURS,
+    });
   } catch (error) {
     console.error('Error fetching appointments:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// 3. Cancel an Appointment (patient)
+// 3. Cancel an Appointment (patient). Normal appointments close CHANGE_CUTOFF_HOURS before the start.
 router.patch('/appointments/:id/cancel', async (req, res) => {
   const { id } = req.params;
   const patientId = req.user!.id;
@@ -135,14 +161,17 @@ router.patch('/appointments/:id/cancel', async (req, res) => {
     if (!appt || appt.patientId !== patientId) return res.status(404).json({ error: 'Not found' });
     if (appt.status !== 'SCHEDULED') return res.status(400).json({ error: 'Only scheduled appointments can be cancelled' });
 
-    const updated = await prisma.appointment.update({ where: { id }, data: { status: 'CANCELLED' } });
+    const allowed = checkCanChange(appt, clinicNow(CLINIC_TIMEZONE), CHANGE_CUTOFF_HOURS);
+    if (!allowed.ok) return res.status(allowed.status).json({ error: allowed.message });
+
+    const updated = await prisma.appointment.update({ where: { id }, omit: NO_PHONES, data: { status: 'CANCELLED' } });
 
     // Remove calendar event
     if (appt.googleEventId) {
       deleteCalendarEvent(appt.doctorId, appt.googleEventId).catch(err => console.error('Failed to delete calendar event', err));
     }
 
-    const dateStr = appt.appointmentDate.toISOString().split('T')[0];
+    const dateStr = dateString(appt.appointmentDate);
 
     // Notify doctor and patient
     const [doctorEmailQueued, patientEmailQueued] = await Promise.all([
@@ -165,24 +194,122 @@ router.patch('/appointments/:id/cancel', async (req, res) => {
   }
 });
 
+// 3b. Reschedule an Appointment (patient). Same specialization, same rules as booking; the current
+//     doctor is kept when free. Normal appointments close CHANGE_CUTOFF_HOURS before the start,
+//     High-urgency ones can be moved at any time until they begin.
+router.patch('/appointments/:id/reschedule', async (req, res) => {
+  const { id } = req.params;
+  const { appointmentDate, startTime } = req.body ?? {};
+  const patientId = req.user!.id;
+
+  try {
+    const appt = await prisma.appointment.findUnique({
+      where: { id },
+      include: {
+        doctor: { select: { id: true, name: true, email: true, doctorProfile: { select: { specialization: true } } } },
+        patient: { select: { name: true, email: true } },
+      },
+    });
+    if (!appt || appt.patientId !== patientId) return res.status(404).json({ error: 'Not found' });
+
+    const allowed = checkCanChange(appt, clinicNow(CLINIC_TIMEZONE), CHANGE_CUTOFF_HOURS);
+    if (!allowed.ok) throw new BookingError(allowed.message, allowed.status);
+
+    const slot = parseRequestedSlot(appointmentDate, startTime);
+    if (appt.appointmentDate.getTime() === slot.date.getTime() && appt.startTime === startTime) {
+      throw new BookingError('That is already your appointment time');
+    }
+    const specialization = appt.doctor.doctorProfile?.specialization;
+    if (!specialization) throw new BookingError('This appointment cannot be rescheduled because its doctor has no profile');
+
+    const { updated, assignedDoctor } = await prisma.$transaction(async (tx) => {
+      const free = await reserveSlot({
+        ...slot,
+        tx,
+        specialization,
+        startTime,
+        patientId,
+        excludeAppointmentId: id,
+        preferDoctorUserId: appt.doctorId,
+      });
+
+      // Guard against the appointment having been cancelled/completed while we were choosing a slot
+      const moved = await tx.appointment.updateMany({
+        where: { id, patientId, status: 'SCHEDULED' },
+        data: { appointmentDate: slot.date, startTime, endTime: free.endTime, doctorId: free.doc.userId, googleEventId: null },
+      });
+      if (moved.count !== 1) throw new BookingError('This appointment can no longer be rescheduled', 409);
+
+      const updated = await tx.appointment.findUniqueOrThrow({
+        where: { id },
+        omit: NO_PHONES,
+        include: { doctor: { select: { id: true, name: true } } },
+      });
+      return { updated, assignedDoctor: free.doc };
+    });
+
+    // Move the Google Calendar event (it may live on a different doctor's calendar now)
+    void (async () => {
+      if (appt.googleEventId) await deleteCalendarEvent(appt.doctorId, appt.googleEventId);
+      const eventId = await createCalendarEvent(assignedDoctor.userId, {
+        summary: `Medical Appointment with ${appt.patientName || 'Patient'}`,
+        description: 'Open MediLink for appointment details.',
+        date: appointmentDate,
+        startTime,
+        endTime: updated.endTime,
+        attendeeEmail: appt.patient.email,
+      });
+      if (eventId) await prisma.appointment.update({ where: { id }, data: { googleEventId: eventId } });
+    })().catch(err => console.error('Failed to move calendar event:', err));
+
+    const oldWhen = `${dateString(appt.appointmentDate)} at ${appt.startTime}`;
+    const newWhen = `${appointmentDate} from ${startTime} to ${updated.endTime}`;
+    const doctorChanged = assignedDoctor.userId !== appt.doctorId;
+
+    const [patientEmailQueued, doctorEmailQueued] = await Promise.all([
+      sendEmail(
+        appt.patient.email,
+        'Appointment Rescheduled',
+        `Hello ${appt.patient.name},\n\nYour appointment has been moved from ${oldWhen} to ${newWhen}, with Dr. ${assignedDoctor.user.name}.`
+      ),
+      sendEmail(
+        assignedDoctor.user.email,
+        'Appointment Rescheduled',
+        `Hello Dr. ${assignedDoctor.user.name},\n\nAn appointment with ${appt.patient.name} is now scheduled for ${newWhen}.${doctorChanged ? '' : ` It was previously on ${oldWhen}.`}`
+      ),
+      doctorChanged
+        ? sendEmail(
+            appt.doctor.email,
+            'Appointment Moved',
+            `Hello Dr. ${appt.doctor.name},\n\nYour appointment with ${appt.patient.name} on ${oldWhen} has been rescheduled to another doctor and is no longer on your schedule.`
+          )
+        : Promise.resolve(true),
+    ]);
+
+    res.status(200).json({
+      message: 'Appointment rescheduled',
+      appointment: updated,
+      doctorChanged,
+      notifications: { patientEmailQueued, doctorEmailQueued },
+    });
+  } catch (error: any) {
+    if (error instanceof BookingError) {
+      return res.status(error.status).json({ error: error.message, ...error.extra });
+    }
+    console.error('Error rescheduling appointment:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 // 4. Book an Appointment (AI triage, auto-assignment, concurrency-safe)
 router.post('/appointments', async (req, res) => {
   const { appointmentDate, startTime, symptoms, patientName, patientAge, patientGender, patientPhone } = req.body ?? {};
+  const { allergies, currentMedications, emergencyContactName, emergencyContactPhone } = req.body ?? {};
   const patientId = req.user!.id; // from authenticate middleware
 
   try {
     // ---- Validate input before spending an AI call ----
-    const date = parseDateOnly(appointmentDate);
-    if (!date) throw new BookingError('appointmentDate must be a valid date in YYYY-MM-DD format');
-    const now = clinicNow(CLINIC_TIMEZONE);
-    const today = parseDateOnly(now.dateStr)!;
-    if (date < today) throw new BookingError('Appointments cannot be booked in the past');
-
-    const startMin = timeToMinutes(startTime);
-    if (startMin === null) throw new BookingError('startTime must be a valid time in HH:MM (24-hour) format');
-    if (date.getTime() === today.getTime() && startMin <= now.minutes) {
-      throw new BookingError('That time has already passed today. Please choose a later time');
-    }
+    const slot = parseRequestedSlot(appointmentDate, startTime);
 
     if (typeof symptoms !== 'string' || !symptoms.trim()) throw new BookingError('Please describe your symptoms');
     if (symptoms.length > MAX_SYMPTOMS_LENGTH) throw new BookingError(`Symptoms must be at most ${MAX_SYMPTOMS_LENGTH} characters`);
@@ -190,10 +317,20 @@ router.post('/appointments', async (req, res) => {
     const age = patientAge === undefined || patientAge === '' || patientAge === null ? null : Number.parseInt(String(patientAge), 10);
     if (age !== null && (Number.isNaN(age) || age < 0 || age > 150)) throw new BookingError('Age must be between 0 and 150');
 
+    const phone = optionalPhone(patientPhone, 'Phone number');
+    const allergiesText = optionalText(allergies, 'Allergies', MAX_NOTE_LENGTH);
+    const medicationsText = optionalText(currentMedications, 'Current medications', MAX_NOTE_LENGTH);
+    const contactName = optionalText(emergencyContactName, 'Emergency contact name', 100);
+    const contactPhone = optionalPhone(emergencyContactPhone, 'Emergency contact phone');
+    if ((contactName === null) !== (contactPhone === null)) {
+      throw new BookingError('Please give both the emergency contact name and phone number, or leave both blank');
+    }
+
     // ---- AI triage, before taking any DB locks ----
+    // Only the symptom text and age go to the AI: no name, phone, allergies or contact details.
     let aiSummary;
     try {
-      aiSummary = await generatePreVisitSummary(symptoms);
+      aiSummary = await generatePreVisitSummary(symptoms, age);
     } catch (aiError: any) {
       console.error('AI triage failed:', aiError.message);
       throw new BookingError('Symptom analysis is temporarily unavailable. Please try again in a moment.', 503);
@@ -203,113 +340,36 @@ router.post('/appointments', async (req, res) => {
 
     // ---- Concurrency-safe booking ----
     const { newAppointment, assignedDoctor, endTime } = await prisma.$transaction(async (tx) => {
-      // 1. All doctors for the AI-recommended specialization
-      const doctors = await tx.doctorProfile.findMany({
-        where: { specialization: { contains: specialization, mode: 'insensitive' } },
-        include: {
-          leaves: { where: { date } },
-          user: { select: { id: true, name: true, email: true } },
-        },
-        orderBy: { id: 'asc' },
-      });
+      const free = await reserveSlot({ ...slot, tx, specialization, startTime, patientId });
 
-      if (doctors.length === 0) {
-        throw new BookingError(`No doctors found for this specialization: ${specialization}`);
-      }
-
-      // 2. Drop doctors on leave
-      const doctorsNotOnLeave = doctors.filter((doc) => doc.leaves.length === 0);
-      if (doctorsNotOnLeave.length === 0) {
-        throw new BookingError('All doctors in this specialization are on leave on this date');
-      }
-
-      // Closest free alternatives for this specialization that day (advisory, used in error messages)
-      const suggestAlternatives = async (): Promise<string[]> => {
-        const busyRows = await tx.appointment.findMany({
-          where: { appointmentDate: date, status: 'SCHEDULED', doctorId: { in: doctorsNotOnLeave.map((d) => d.userId) } },
-          select: { doctorId: true, startTime: true, endTime: true },
-        });
-        const after = date.getTime() === today.getTime() ? now.minutes : -1;
-        return nearestFreeTimes(unionSorted(doctorsNotOnLeave.map((d) => freeStartTimes(d, date, busyRows, after))), startMin);
-      };
-
-      // 3. Keep doctors whose working hours fully contain the slot (slot length = doctor's slotDuration)
-      const working = doctorsNotOnLeave
-        .map((doc) => ({ doc, endMin: startMin + doc.slotDuration }))
-        .filter(({ doc, endMin }) => slotFitsWorkingHours(getRangesForDate(doc.workingHours, date), startMin, endMin));
-      if (working.length === 0) {
-        const hours = doctorsNotOnLeave.map((d) => formatWorkingDays(d.workingHours)).join(' | ');
-        const suggestions = await suggestAlternatives();
-        throw new BookingError(
-          withSuggestions(`${specialization} doctors are not working at ${startTime} on this date (working hours: ${hours})`, specialization, suggestions),
-          400,
-          { suggestedTimes: suggestions }
-        );
-      }
-
-      // 4. Serialise concurrent bookings: lock the candidate doctors' rows until commit so
-      //    two requests cannot both see a slot as free. Sorted by id to avoid deadlocks.
-      await tx.$queryRaw`SELECT id FROM "DoctorProfile" WHERE id IN (${Prisma.join(working.map(({ doc }) => doc.id))}) ORDER BY id FOR UPDATE`;
-
-      // 5. Existing scheduled appointments that day (read after the lock, so they are current)
-      const existing = await tx.appointment.findMany({
-        where: {
-          appointmentDate: date,
-          status: 'SCHEDULED',
-          OR: [{ doctorId: { in: working.map(({ doc }) => doc.userId) } }, { patientId }],
-        },
-        select: { doctorId: true, patientId: true, startTime: true, endTime: true },
-      });
-      const clashes = (a: { startTime: string; endTime: string }, endMin: number) => {
-        const s = timeToMinutes(a.startTime);
-        const e = timeToMinutes(a.endTime);
-        return s !== null && e !== null && overlaps(startMin, endMin, s, e);
-      };
-
-      // 6. First working doctor with no overlapping appointment
-      const free = working.find(({ doc, endMin }) =>
-        !existing.some((a) => a.doctorId === doc.userId && clashes(a, endMin))
-      );
-      if (!free) {
-        const suggestions = await suggestAlternatives();
-        throw new BookingError(
-          withSuggestions('No doctors are available for this specialization at the selected time', specialization, suggestions),
-          409,
-          { suggestedTimes: suggestions }
-        );
-      }
-
-      // 7. A patient cannot hold two overlapping appointments
-      if (existing.some((a) => a.patientId === patientId && clashes(a, free.endMin))) {
-        throw new BookingError('You already have an appointment that overlaps this time', 409);
-      }
-
-      const endTime = minutesToTime(free.endMin);
-
-      // 8. Create the appointment
       const newAppointment = await tx.appointment.create({
         data: {
           patientId,
           doctorId: free.doc.userId,
-          appointmentDate: date,
+          appointmentDate: slot.date,
           startTime,
-          endTime,
+          endTime: free.endTime,
           symptoms,
           patientName,
           patientAge: age,
           patientGender,
-          patientPhone,
+          patientPhone: encryptField(phone),
+          allergies: allergiesText,
+          currentMedications: medicationsText,
+          emergencyContactName: contactName,
+          emergencyContactPhone: encryptField(contactPhone),
           urgencyLevel: aiSummary.urgencyLevel,
           chiefComplaint: aiSummary.chiefComplaint,
           suggestedQuestions: aiSummary.suggestedQuestions,
           status: 'SCHEDULED',
         },
+        omit: NO_PHONES,
         include: {
           doctor: { select: { id: true, name: true } }
         }
       });
 
-      return { newAppointment, assignedDoctor: free.doc, endTime };
+      return { newAppointment, assignedDoctor: free.doc, endTime: free.endTime };
     });
 
     // Async trigger for Google Calendar Sync

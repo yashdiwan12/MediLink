@@ -13,6 +13,8 @@ services:
         sync: false   # Set manually in Render dashboard
       - key: JWT_SECRET
         generateValue: true
+      - key: PHONE_ENCRYPTION_KEY
+        sync: false   # 32 random bytes, base64: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))". Keep a backup; lost key = unreadable phone numbers
       - key: GROQ_API_KEY
         sync: false   # Set manually in Render dashboard
       - key: GOOGLE_CLIENT_ID

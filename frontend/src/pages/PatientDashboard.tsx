@@ -11,11 +11,14 @@ const formatTime = (t: string) => {
   return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
 };
 
+const EMPTY_FORM = {
+  date: '', time: '', symptoms: '',
+  patientName: '', patientAge: '', patientGender: '', patientPhone: '',
+  allergies: '', currentMedications: '', emergencyContactName: '', emergencyContactPhone: ''
+};
+
 const PatientDashboard = () => {
-  const [form, setForm] = useState({
-    date: '', time: '', symptoms: '',
-    patientName: '', patientAge: '', patientGender: '', patientPhone: ''
-  });
+  const [form, setForm] = useState({ ...EMPTY_FORM });
   const [booking, setBooking] = useState(false);
   const [msg, setMsg] = useState({ text: '', type: '' });
   const [slots, setSlots] = useState<string[]>([]);
@@ -51,7 +54,11 @@ const PatientDashboard = () => {
         patientName: form.patientName,
         patientAge: form.patientAge,
         patientGender: form.patientGender,
-        patientPhone: form.patientPhone
+        patientPhone: form.patientPhone,
+        allergies: form.allergies,
+        currentMedications: form.currentMedications,
+        emergencyContactName: form.emergencyContactName,
+        emergencyContactPhone: form.emergencyContactPhone
       });
       
       const assignedDoctorName = res.data.appointment?.doctor?.name || 'an available specialist';
@@ -61,7 +68,7 @@ const PatientDashboard = () => {
         ? ' We could not queue your confirmation email, so please note these details.'
         : ' A confirmation email is on its way.';
       setMsg({ text: `Success! Our AI analyzed your symptoms, categorized you under ${aiSpecialization}, and booked you with Dr. ${assignedDoctorName}.${emailNote}`, type: 'success' });
-      setForm({ date: '', time: '', symptoms: '', patientName: '', patientAge: '', patientGender: '', patientPhone: '' });
+      setForm({ ...EMPTY_FORM });
       setSlots([]);
     } catch (err: any) {
       setMsg({ text: err.response?.data?.error || 'Booking failed. Please try again.', type: 'error' });
@@ -151,6 +158,42 @@ const PatientDashboard = () => {
               placeholder="E.g. I have had a persistent headache and slight fever for 3 days..."
               value={form.symptoms} onChange={e => setForm({ ...form, symptoms: e.target.value })} />
           </div>
+
+          {/* Optional clinical context, shown to your treating doctor */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, marginBottom: 24 }}>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label>Known allergies <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span></label>
+              <input className="form-control" type="text" maxLength={500}
+                placeholder="E.g. Penicillin, peanuts"
+                value={form.allergies} onChange={e => setForm({ ...form, allergies: e.target.value })} />
+            </div>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label>Current medications <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span></label>
+              <input className="form-control" type="text" maxLength={500}
+                placeholder="E.g. Metformin 500mg"
+                value={form.currentMedications} onChange={e => setForm({ ...form, currentMedications: e.target.value })} />
+            </div>
+          </div>
+
+          {/* Optional emergency contact: kept private, only revealed to your doctor in an emergency (and logged) */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, marginBottom: 8 }}>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label>Emergency contact name <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span></label>
+              <input className="form-control" type="text" maxLength={100}
+                required={form.emergencyContactPhone !== ''}
+                value={form.emergencyContactName} onChange={e => setForm({ ...form, emergencyContactName: e.target.value })} />
+            </div>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label>Emergency contact phone <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span></label>
+              <input className="form-control" type="tel"
+                pattern="[0-9]{10}" title="Phone number must be exactly 10 digits" maxLength={10}
+                required={form.emergencyContactName !== ''}
+                value={form.emergencyContactPhone} onChange={e => setForm({ ...form, emergencyContactPhone: e.target.value })} />
+            </div>
+          </div>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 24 }}>
+            Your emergency contact is hidden from doctors by default. They can only open it in a real emergency, and every look-up is recorded.
+          </p>
 
           <div className="alert alert-info" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 24 }}>
             <Info size={18} style={{ flexShrink: 0, marginTop: 1 }} />

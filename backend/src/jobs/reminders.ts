@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { Prisma } from '@prisma/client';
 import { sendEmail } from '../services/email';
+import { FRONTEND_URL } from '../config';
 import { prisma } from '../db';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -43,12 +44,10 @@ export const startMedicationRemindersJob = () => {
         const schedule = allMeds.filter((med) => elapsedDays < parseDurationDays(med?.duration));
         if (schedule.length === 0) continue;
 
-        const lines = schedule.map((med) =>
-          `- ${med.medicationName ?? 'Medication'}: ${[med.dosage, med.frequency, med.duration && `for ${med.duration}`].filter(Boolean).join(', ')}`
-        );
+        // No drug names or doses in the email (it is not a private channel); the schedule is in the app.
         const emailSubject = 'Your Daily Medication Reminder';
-        const emailText = `Hello ${appointment.patient!.name},\n\nThis is a friendly reminder for your medication schedule:\n\n${lines.join('\n')}\n\nPlease ensure you follow the doctor's instructions.`;
-        
+        const emailText = `Hello ${appointment.patient!.name},\n\nThis is a friendly reminder to follow your medication schedule today.\n\nLog in to MediLink and open My Appointments to see what to take and when: ${FRONTEND_URL}/patient/appointments\n\nPlease follow your doctor's instructions.`;
+
         const success = await sendEmail(appointment.patient!.email, emailSubject, emailText);
         if (success) emailsSent++;
       }

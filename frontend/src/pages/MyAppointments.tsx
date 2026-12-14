@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api';
-import { Calendar, Clock, X, ChevronDown, ChevronUp } from 'lucide-react';
+import { Calendar, CalendarClock, Clock, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 interface Appointment {
@@ -16,7 +16,15 @@ interface Appointment {
   patientSummary: string | null;
   medicationSchedule: any[] | null;
   doctor: { id: string; name: string };
+  canModify: boolean;
 }
+
+const todayLocal = () => new Date().toLocaleDateString('en-CA');
+
+const formatTime = (t: string) => {
+  const [h, m] = t.split(':').map(Number);
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+};
 
 const STATUS_BADGE: Record<string, string> = {
   SCHEDULED: 'badge-blue',
@@ -33,12 +41,51 @@ const MyAppointments = () => {
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
+  const [cutoffHours, setCutoffHours] = useState(24);
+
+  // Reschedule panel state (one appointment at a time)
+  const [reschedId, setReschedId] = useState<string | null>(null);
+  const [reschedDate, setReschedDate] = useState('');
+  const [reschedTime, setReschedTime] = useState('');
+  const [reschedSlots, setReschedSlots] = useState<string[]>([]);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [reschedBusy, setReschedBusy] = useState(false);
+  const [reschedMsg, setReschedMsg] = useState('');
 
   const fetchAppointments = async () => {
     try {
       const res = await api.get('/patient/appointments');
       setAppointments(res.data.appointments);
+      if (typeof res.data.changeCutoffHours === 'number') setCutoffHours(res.data.changeCutoffHours);
     } catch { } finally { setLoading(false); }
+  };
+
+  const openReschedule = (id: string) => {
+    setReschedId(id); setReschedDate(''); setReschedTime(''); setReschedSlots([]); setReschedMsg('');
+  };
+
+  const pickRescheduleDate = async (id: string, date: string) => {
+    setReschedDate(date); setReschedTime(''); setReschedMsg('');
+    if (!date) { setReschedSlots([]); return; }
+    setSlotsLoading(true);
+    try {
+      const res = await api.get('/patient/availability', { params: { date, appointmentId: id } });
+      setReschedSlots(res.data.slots);
+    } catch {
+      setReschedSlots([]);
+    } finally { setSlotsLoading(false); }
+  };
+
+  const submitReschedule = async (id: string) => {
+    setReschedBusy(true); setReschedMsg('');
+    try {
+      await api.patch(`/patient/appointments/${id}/reschedule`, { appointmentDate: reschedDate, startTime: reschedTime });
+      setReschedId(null);
+      await fetchAppointments();
+    } catch (err: any) {
+      setReschedMsg(err.response?.data?.error || 'Could not reschedule');
+      pickRescheduleDate(id, reschedDate); // the slot may have just been taken; refresh what is free
+    } finally { setReschedBusy(false); }
   };
 
   useEffect(() => { fetchAppointments(); }, []);
@@ -99,18 +146,58 @@ const MyAppointments = () => {
                         {appt.urgencyLevel} Urgency
                       </span>
                     )}
-                    {appt.status === 'SCHEDULED' && (
-                      <button
-                        className="btn btn-danger-ghost btn-sm"
-                        disabled={cancelling === appt.id}
-                        onClick={e => { e.stopPropagation(); cancel(appt.id); }}
-                      >
-                        {cancelling === appt.id ? <span className="spinner" style={{ borderTopColor: 'var(--danger)' }} /> : <><X size={13} /> Cancel</>}
-                      </button>
+                    {appt.status === 'SCHEDULED' && appt.canModify && (
+                      <>
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          onClick={e => { e.stopPropagation(); if (reschedId === appt.id) setReschedId(null); else openReschedule(appt.id); }}
+                        >
+                          <CalendarClock size={13} /> Reschedule
+                        </button>
+                        <button
+                          className="btn btn-danger-ghost btn-sm"
+                          disabled={cancelling === appt.id}
+                          onClick={e => { e.stopPropagation(); cancel(appt.id); }}
+                        >
+                          {cancelling === appt.id ? <span className="spinner" style={{ borderTopColor: 'var(--danger)' }} /> : <><X size={13} /> Cancel</>}
+                        </button>
+                      </>
+                    )}
+                    {appt.status === 'SCHEDULED' && !appt.canModify && (
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }} title={`Changes close ${cutoffHours} hours before the start`}>
+                        Changes closed
+                      </span>
                     )}
                     {open ? <ChevronUp size={16} color="var(--text-muted)" /> : <ChevronDown size={16} color="var(--text-muted)" />}
                   </div>
                 </div>
+
+                {/* Reschedule panel */}
+                {reschedId === appt.id && (
+                  <div style={{ borderTop: '1px solid var(--border)', padding: '16px 20px', background: 'var(--bg)' }}>
+                    <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 8 }}>
+                      Choose a new time
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 12 }}>
+                      <input className="form-control" type="date" min={todayLocal()}
+                        value={reschedDate} onChange={e => pickRescheduleDate(appt.id, e.target.value)} />
+                      <select className="form-control" disabled={!reschedDate || slotsLoading || reschedSlots.length === 0}
+                        value={reschedTime} onChange={e => setReschedTime(e.target.value)}>
+                        <option value="">
+                          {!reschedDate ? 'Pick a date first' : slotsLoading ? 'Checking availability...' : reschedSlots.length === 0 ? 'No doctors available' : 'Select a time'}
+                        </option>
+                        {reschedSlots.map(t => <option key={t} value={t}>{formatTime(t)}</option>)}
+                      </select>
+                    </div>
+                    {reschedMsg && <div className="alert alert-error" style={{ marginBottom: 12 }}>{reschedMsg}</div>}
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button className="btn btn-primary btn-sm" disabled={!reschedTime || reschedBusy} onClick={() => submitReschedule(appt.id)}>
+                        {reschedBusy ? <span className="spinner" /> : 'Confirm new time'}
+                      </button>
+                      <button className="btn btn-ghost btn-sm" onClick={() => setReschedId(null)}>Close</button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Expanded detail */}
                 {open && (

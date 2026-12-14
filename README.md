@@ -13,7 +13,7 @@ A full-stack, AI-powered healthcare appointment platform featuring separate port
 - **Medication Reminders**: Daily reminders only for medications whose prescribed course is still running.
 - **Google Calendar OAuth 2.0**: Doctors connect their calendar from the dashboard; appointments sync at the booked clinic-local time.
 - **Availability-aware booking**: The time picker only offers times when at least one doctor works, is not on leave, and has no overlapping appointment (past times in the clinic timezone are never offered). If the AI-chosen specialization is busy, the error lists the nearest free times.
-- **Privacy by default**: Doctors see only the clinical context for their own appointments (name, age, gender, symptoms), never the patient's phone or email. Contact details are available only through an emergency lookup that is written to an audit log. Doctors' emails are not exposed to patients, and emails and calendar events carry no symptoms or urgency.
+- **Privacy by default**: Doctors see only the clinical context for their own appointments (name, age, gender, symptoms, and the optional allergies and current medications), never the patient's phone or email. Contact details, including the patient's optional emergency contact, are available only through an emergency lookup that is written to an audit log. Doctors' emails are not exposed to patients, and emails and calendar events carry no symptoms or urgency. Visit summaries and medication reminders are sent as "log in to read" notifications with no medical content, and email bodies are removed from the queue once delivered. Phone numbers are encrypted at rest (AES-256-GCM) and only decrypted by the audited emergency lookup. Only the symptom text (with emails and phone numbers masked) and the age are sent to the AI service. Run `npm run encrypt-phones` once to encrypt numbers stored before this feature existed.
 - **Password reset**: "Forgot password?" emails a signed, single-use link that expires in 30 minutes; no extra database table is needed.
 - **Locked-down signup**: Public signup creates `PATIENT` or `DOCTOR` accounts only. Admins are created with the seed script.
 
@@ -45,6 +45,11 @@ DATABASE_URL="postgresql://user:password@localhost:5432/healthcare?schema=public
 # Authentication
 JWT_SECRET="your-super-secret-jwt-key"
 
+# Encrypts phone numbers in the database (AES-256-GCM); required in production. Back it up:
+# a lost key means the stored phone numbers cannot be recovered.
+# Generate: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+PHONE_ENCRYPTION_KEY="base64-encoded-32-byte-key"
+
 # AI (Groq)
 GROQ_API_KEY="gsk_your_groq_api_key_here"
 
@@ -60,6 +65,9 @@ MAIL_FROM="MediLink <onboarding@resend.dev>"
 # Where Google OAuth sends doctors back to, and the clinic timezone for calendar events
 FRONTEND_URL="http://localhost:5173"
 CLINIC_TIMEZONE="Asia/Kolkata"
+
+# Hours before the start up to which patients can reschedule/cancel normal appointments (default 24)
+# CHANGE_CUTOFF_HOURS=24
 ```
 
 > **Resend test mode:** without a verified domain, Resend only sends from `onboarding@resend.dev` and only to the email address of your own Resend account. To email real patients, verify a domain in Resend and set `MAIL_FROM` to an address on it. With no `RESEND_API_KEY` in development, emails are logged to the console instead of sent (in production they are marked `FAILED`).
@@ -116,12 +124,14 @@ Respond STRICTLY with valid JSON in the following format...
 ### Patient
 - `POST /api/patient/appointments`: Book an appointment (triggers AI triage). Body: `appointmentDate` (`YYYY-MM-DD`), `startTime` (`HH:MM`), `symptoms`, plus patient details. The end time is derived from the assigned doctor's slot duration. Returns 400 for invalid or out-of-hours slots and 409 when no doctor is free.
 - `GET /api/patient/availability?date=YYYY-MM-DD`: Free start times for that date (a time is listed only if a doctor is working, not on leave and not already booked).
-- `PATCH /api/patient/appointments/:id/cancel`: Cancel booking.
+- `PATCH /api/patient/appointments/:id/cancel`: Cancel booking (same cutoff rule as rescheduling).
+- `PATCH /api/patient/appointments/:id/reschedule`: Move a booking to another free slot (same specialization, current doctor preferred). Normal appointments can be changed until `CHANGE_CUTOFF_HOURS` (default 24) before they start; High-urgency (emergency) appointments can be changed at any time until they begin.
+- `GET /api/patient/availability?date=YYYY-MM-DD[&appointmentId=]`: Free times that day; with `appointmentId` limited to that appointment's specialization.
 - `GET /api/patient/appointments`: View personal appointments.
 
 ### Doctor
 - `GET /api/doctor/appointments`: View schedule (no patient phone or email).
-- `GET /api/doctor/appointments/:id/emergency-contact`: Patient phone and email for an active or completed appointment of that doctor. Every lookup is recorded in the audit log.
+- `GET /api/doctor/appointments/:id/emergency-contact`: Patient phone, email and the optional emergency contact (name and phone) for an active or completed appointment of that doctor. Every lookup is recorded in the audit log.
 - `POST /api/doctor/appointments/:id/post-visit`: Submit notes, generate AI summary, complete appointment.
 
 ### Admin

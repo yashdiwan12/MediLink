@@ -73,6 +73,12 @@ model Appointment {
   patientAge        Int?
   patientGender     String?
   patientPhone      String?
+  // Clinical context the treating doctor needs to see (allergies, current medication)
+  allergies         String?
+  currentMedications String?
+  // Someone to call in an emergency; only revealed through the audited emergency-contact endpoint
+  emergencyContactName  String?
+  emergencyContactPhone String?
   symptoms          String
   urgencyLevel      String?           // Extracted via LLM (Low, Medium, High)
   chiefComplaint    String?           // Extracted via LLM

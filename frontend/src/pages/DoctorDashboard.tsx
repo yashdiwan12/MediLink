@@ -15,10 +15,17 @@ interface Appointment {
   clinicalNotes: string | null;
   patientAge: number | null;
   patientGender: string | null;
+  allergies: string | null;
+  currentMedications: string | null;
   patient: { id: string; name: string };
 }
 
-interface EmergencyContact { patientName: string; phone: string | null; email: string }
+interface EmergencyContact {
+  patientName: string;
+  phone: string | null;
+  email: string;
+  emergencyContact: { name: string; phone: string } | null;
+}
 
 const URGENCY_BADGE: Record<string, string> = {
   High: 'badge-red', Medium: 'badge-orange', Low: 'badge-green',
@@ -167,6 +174,12 @@ const DoctorDashboard = () => {
                   {[appt.patientAge != null && `${appt.patientAge} yrs`, appt.patientGender].filter(Boolean).join(' · ')}
                 </p>
               )}
+              {(appt.allergies || appt.currentMedications) && (
+                <div style={{ fontSize: '0.85rem', marginTop: 8 }}>
+                  {appt.allergies && <div><strong>Allergies:</strong> {appt.allergies}</div>}
+                  {appt.currentMedications && <div><strong>Current medications:</strong> {appt.currentMedications}</div>}
+                </div>
+              )}
             </div>
 
             {/* Emergency contact (private, audited) */}
@@ -174,7 +187,13 @@ const DoctorDashboard = () => {
               <div>
                 {emergency[appt.id] && emergency[appt.id] !== 'error' ? (
                   <div className="alert alert-info" style={{ fontSize: '0.85rem' }}>
-                    <strong>Emergency contact:</strong> {(emergency[appt.id] as EmergencyContact).phone || 'no phone on file'} · {(emergency[appt.id] as EmergencyContact).email}
+                    <div><strong>Patient:</strong> {(emergency[appt.id] as EmergencyContact).phone || 'no phone on file'} · {(emergency[appt.id] as EmergencyContact).email}</div>
+                    <div>
+                      <strong>Emergency contact:</strong>{' '}
+                      {(emergency[appt.id] as EmergencyContact).emergencyContact
+                        ? `${(emergency[appt.id] as EmergencyContact).emergencyContact!.name} · ${(emergency[appt.id] as EmergencyContact).emergencyContact!.phone}`
+                        : 'none on file'}
+                    </div>
                     <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: 2 }}>This access has been recorded.</div>
                   </div>
                 ) : (

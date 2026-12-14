@@ -8,10 +8,11 @@ import doctorRoutes from './routes/doctor';
 import calendarRoutes from './routes/calendar';
 import { startMedicationRemindersJob } from './jobs/reminders';
 import { startEmailQueueJob } from './jobs/emailRetries';
-import { getJwtSecret } from './config';
+import { getJwtSecret, getPhoneEncryptionKey } from './config';
 
 dotenv.config();
 getJwtSecret(); // fail fast at startup if JWT_SECRET is missing in production
+getPhoneEncryptionKey(); // ...and if the phone encryption key is missing or malformed
 
 const app = express();
 // Render (and most hosts) sit behind one reverse proxy; without this every request appears to
