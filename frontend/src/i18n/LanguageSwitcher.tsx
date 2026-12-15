@@ -11,8 +11,9 @@ const LanguageSwitcher = ({ className = '' }: { className?: string }) => {
         aria-label={t('lang.label')}
         value={lang}
         onChange={(e) => setLang(e.target.value as LanguageCode)}
-        // appearance-none removes the browser's own drop-down arrow, so only the language name shows
-        className="appearance-none bg-transparent border-0 p-0 text-label-md font-label-md text-on-surface cursor-pointer focus:outline-none focus:ring-0"
+        // appearance-none removes the browser's arrow and bg-none removes the one @tailwindcss/forms
+        // paints as a background image, so only the language name shows
+        className="appearance-none bg-none bg-transparent border-0 p-0 h-6 leading-6 text-label-md font-label-md text-on-surface cursor-pointer focus:outline-none focus:ring-0"
       >
         {LANGUAGES.map((l) => (
           <option key={l.code} value={l.code}>{l.label}</option>

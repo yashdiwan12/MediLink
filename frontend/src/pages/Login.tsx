@@ -42,12 +42,12 @@ const Login = () => {
   };
 
   return (
-    <div className="bg-surface-background min-h-screen flex text-on-surface antialiased">
+    <div className="bg-surface-background min-h-screen md:h-screen md:overflow-hidden flex text-on-surface antialiased">
       <div className="fixed top-4 right-4 z-50"><LanguageSwitcher /></div>
       <div className="flex-1 flex flex-col md:flex-row w-full">
         {/* Left Side: Hero Section */}
         <div 
-          className="hidden md:flex flex-col w-1/2 p-12 lg:p-24 text-on-primary relative overflow-hidden shrink-0"
+          className="hidden md:flex flex-col w-1/2 px-12 lg:px-20 py-8 text-on-primary relative overflow-hidden shrink-0"
           style={{
             backgroundColor: '#2563eb',
             backgroundImage: 'radial-gradient(circle at 100% 0%, #3b82f6 0%, transparent 50%), radial-gradient(circle at 0% 100%, #1d4ed8 0%, transparent 50%)'
@@ -57,20 +57,20 @@ const Login = () => {
           <div className="absolute top-0 right-0 w-96 h-96 bg-white/5 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
           <div className="absolute bottom-0 left-0 w-80 h-80 bg-white/5 rounded-full blur-3xl translate-y-1/3 -translate-x-1/3"></div>
           
-          <div className="relative z-10 flex flex-col h-full justify-center max-w-lg mx-auto">
-            <div className="mb-16">
+          <div className="relative z-10 flex flex-col h-full justify-center max-w-xl mx-auto">
+            <div className="mb-8 [@media(min-height:900px)]:mb-12 [@media(max-height:760px)]:mb-4">
               <span className="font-headline-md text-headline-md font-bold tracking-tight">MediLink</span>
             </div>
             
-            <h1 className="font-display-lg text-display-lg mb-6">
+            <h1 className="font-display-lg text-display-lg [@media(max-height:820px)]:text-[2.5rem] mb-4 [@media(min-height:900px)]:mb-6">
               {t('login.heroTitle1')}<br/>{t('login.heroTitle2')}
             </h1>
             
-            <p className="font-body-lg text-body-lg text-on-primary/90 mb-16 max-w-md">
+            <p className="font-body-lg text-body-lg text-on-primary/90 mb-8 [@media(min-height:900px)]:mb-12 [@media(max-height:760px)]:mb-4 max-w-lg">
               {t('login.heroText')}
             </p>
             
-            <div className="space-y-8">
+            <div className="space-y-5 [@media(min-height:900px)]:space-y-8 [@media(max-height:680px)]:hidden">
               {/* Feature 1 */}
               <div className="flex items-start gap-4">
                 <div className="flex-shrink-0 w-12 h-12 rounded-xl bg-white/10 backdrop-blur-sm flex items-center justify-center border border-white/20">
@@ -108,9 +108,9 @@ const Login = () => {
         </div>
         
         {/* Right Side: Login Card */}
-        <div className="flex-1 flex items-center justify-center p-8 bg-surface-background">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-[0px_4px_6px_-1px_rgba(0,0,0,0.05)] border border-outline-variant/30 p-8 sm:p-10">
-            <div className="mb-8">
+        <div className="flex-1 flex flex-col p-8 pt-16 md:pt-14 md:pb-6 bg-surface-background md:overflow-y-auto">
+          <div className="my-auto mx-auto w-full max-w-md bg-white rounded-2xl shadow-[0px_4px_6px_-1px_rgba(0,0,0,0.05)] border border-outline-variant/30 p-8 sm:p-10 [@media(max-height:820px)]:sm:p-6">
+            <div className="mb-6">
               <h2 className="font-headline-lg text-headline-lg text-on-surface mb-2">
                 {isLogin ? t('login.welcome') : t('login.createTitle')}
               </h2>
@@ -128,7 +128,7 @@ const Login = () => {
               </div>
             )}
             
-            <form className="space-y-6" onSubmit={handleSubmit}>
+            <form className="space-y-5 [@media(max-height:720px)]:space-y-3" onSubmit={handleSubmit}>
               {!isLogin && (
                 <div>
                   <label className="block font-label-md text-label-md text-on-surface mb-2 uppercase tracking-wide text-xs" htmlFor="name">
@@ -141,7 +141,7 @@ const Login = () => {
                     placeholder="John Doe"
                     value={form.name} 
                     onChange={e => setForm({ ...form, name: e.target.value })}
-                    className="w-full px-4 py-3 rounded-lg border border-outline-variant bg-surface focus:ring-2 focus:ring-primary focus:border-primary transition-colors font-body-md text-body-md" 
+                    className="w-full px-4 py-3 [@media(max-height:720px)]:py-2 rounded-lg border border-outline-variant bg-surface focus:ring-2 focus:ring-primary focus:border-primary transition-colors font-body-md text-body-md" 
                   />
                 </div>
               )}
@@ -157,7 +157,7 @@ const Login = () => {
                   placeholder="you@example.com"
                   value={form.email} 
                   onChange={e => setForm({ ...form, email: e.target.value })}
-                  className="w-full px-4 py-3 rounded-lg border border-outline-variant bg-surface focus:ring-2 focus:ring-primary focus:border-primary transition-colors font-body-md text-body-md" 
+                  className="w-full px-4 py-3 [@media(max-height:720px)]:py-2 rounded-lg border border-outline-variant bg-surface focus:ring-2 focus:ring-primary focus:border-primary transition-colors font-body-md text-body-md" 
                 />
               </div>
               
@@ -180,7 +180,7 @@ const Login = () => {
                     placeholder="••••••••"
                     value={form.password}
                     onChange={e => setForm({ ...form, password: e.target.value })}
-                    className="w-full px-4 py-3 pr-12 rounded-lg border border-outline-variant bg-surface focus:ring-2 focus:ring-primary focus:border-primary transition-colors font-body-md text-body-md" 
+                    className="w-full px-4 py-3 [@media(max-height:720px)]:py-2 pr-12 rounded-lg border border-outline-variant bg-surface focus:ring-2 focus:ring-primary focus:border-primary transition-colors font-body-md text-body-md" 
                   />
                   <button 
                     type="button" 
@@ -203,7 +203,7 @@ const Login = () => {
                     id="role"
                     value={form.role} 
                     onChange={e => setForm({ ...form, role: e.target.value })}
-                    className="w-full px-4 py-3 rounded-lg border border-outline-variant bg-surface focus:ring-2 focus:ring-primary focus:border-primary transition-colors font-body-md text-body-md"
+                    className="w-full px-4 py-3 [@media(max-height:720px)]:py-2 rounded-lg border border-outline-variant bg-surface focus:ring-2 focus:ring-primary focus:border-primary transition-colors font-body-md text-body-md"
                   >
                     <option value="PATIENT">{t('login.patient')}</option>
                     <option value="DOCTOR">{t('login.doctor')}</option>
@@ -214,7 +214,7 @@ const Login = () => {
               <button 
                 type="submit" 
                 disabled={loading}
-                className="w-full py-3 px-4 bg-primary text-on-primary rounded-lg font-label-md text-label-md hover:bg-on-primary-fixed-variant transition-colors shadow-sm flex justify-center items-center"
+                className="w-full py-3 [@media(max-height:720px)]:py-2.5 px-4 bg-primary text-on-primary rounded-lg font-label-md text-label-md hover:bg-on-primary-fixed-variant transition-colors shadow-sm flex justify-center items-center"
               >
                 {loading ? (
                   <span className="material-symbols-outlined animate-spin">progress_activity</span>
@@ -224,7 +224,7 @@ const Login = () => {
               </button>
             </form>
             
-            <div className="mt-8 pt-6 border-t border-outline-variant/30 text-center">
+            <div className="mt-6 pt-5 border-t border-outline-variant/30 text-center">
               <p className="font-body-md text-body-md text-on-surface-variant">
                 {isLogin ? t('login.noAccount') : t('login.haveAccount')}{' '}
                 <button 
