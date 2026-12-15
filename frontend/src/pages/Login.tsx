@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
 import { useI18n } from '../i18n/LanguageContext';
 import LanguageSwitcher from '../i18n/LanguageSwitcher';
+
+const SLOW_LOGIN_MS = 3000;
 
 const Login = () => {
   const { login } = useAuth();
@@ -14,12 +16,19 @@ const Login = () => {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [slow, setSlow] = useState(false);
+
+  // Free hosting puts the server and the database to sleep when idle. Waking them takes a while, so
+  // start now: they are warm by the time the password has been typed. Failures are irrelevant here.
+  useEffect(() => { api.get('/warmup', { timeout: 60000 }).catch(() => {}); }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLocked(false);
     setLoading(true);
+    // If the server is still waking up, say so instead of leaving a spinner with no explanation
+    const slowTimer = setTimeout(() => setSlow(true), SLOW_LOGIN_MS);
     try {
       const endpoint = isLogin ? '/auth/login' : '/auth/signup';
       const payload = isLogin ? { email: form.email, password: form.password } : form;
@@ -37,6 +46,8 @@ const Login = () => {
         setError(data?.error || t('login.error'));
       }
     } finally {
+      clearTimeout(slowTimer);
+      setSlow(false);
       setLoading(false);
     }
   };
@@ -222,6 +233,11 @@ const Login = () => {
                   isLogin ? t('login.signIn') : t('login.createAccount')
                 )}
               </button>
+              {slow && (
+                <p role="status" className="text-center font-body-md text-body-md text-on-surface-variant text-sm">
+                  {t('login.waking')}
+                </p>
+              )}
             </form>
             
             <div className="mt-6 pt-5 border-t border-outline-variant/30 text-center">

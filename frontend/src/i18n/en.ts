@@ -44,6 +44,7 @@ const en = {
   'login.attemptsLeft': 'Incorrect email or password. Attempts left before a 15-minute lock: {count}',
   'login.locked': 'Too many failed attempts. Your account is locked. Try again in {minutes} min, or reset your password to unlock it now.',
   'login.resetToUnlock': 'Reset password',
+  'login.waking': 'Waking up the server. This can take up to a minute the first time. Please wait...',
 
   'forgot.title': 'Forgot your password?',
   'forgot.sent': "If an account exists for {email}, we've sent a password reset link. It expires in 30 minutes. Check your spam folder if it doesn't arrive.",
