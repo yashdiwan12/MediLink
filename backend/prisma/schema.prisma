@@ -24,6 +24,13 @@ model User {
   password  String
   role      Role
   name      String
+
+  // Sign-in lockout: MAX_LOGIN_ATTEMPTS wrong passwords inside one LOCKOUT window lock the account
+  // until lockedUntil, or until the password is reset.
+  failedLoginAttempts Int       @default(0)
+  lastFailedLoginAt   DateTime?
+  lockedUntil         DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

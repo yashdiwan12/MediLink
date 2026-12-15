@@ -13,10 +13,12 @@ const Login = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [locked, setLocked] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setLocked(false);
     setLoading(true);
     try {
       const endpoint = isLogin ? '/auth/login' : '/auth/signup';
@@ -24,7 +26,16 @@ const Login = () => {
       const res = await api.post(endpoint, payload);
       login(res.data.user, res.data.token);
     } catch (err: any) {
-      setError(err.response?.data?.error || t('login.error'));
+      const data = err.response?.data;
+      if (err.response?.status === 429 && data?.locked) {
+        // Too many wrong passwords: show how long, and offer the password reset to unlock now
+        setLocked(true);
+        setError(t('login.locked', { minutes: Math.max(1, Math.ceil((data.retryAfterSeconds ?? 900) / 60)) }));
+      } else if (typeof data?.attemptsRemaining === 'number') {
+        setError(t('login.attemptsLeft', { count: data.attemptsRemaining }));
+      } else {
+        setError(data?.error || t('login.error'));
+      }
     } finally {
       setLoading(false);
     }
@@ -111,6 +122,9 @@ const Login = () => {
             {error && (
               <div className="mb-6 p-4 bg-error-container text-on-error-container rounded-lg font-body-md text-sm">
                 {error}
+                {locked && (
+                  <Link to="/forgot-password" className="ml-1 font-semibold underline">{t('login.resetToUnlock')}</Link>
+                )}
               </div>
             )}
             

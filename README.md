@@ -17,6 +17,7 @@ A full-stack, AI-powered healthcare appointment platform featuring separate port
 - **Multilingual UI and voice input**: A language drop-down switches the patient-facing site between English, Hindi, Marathi, Bengali, Tamil and Telugu (the choice is remembered; staff dashboards are English only). The symptoms box has a microphone button that uses the browser's built-in speech recognition in the chosen language, and the AI triage understands symptoms written in any language. To add a language, copy `frontend/src/i18n/en.ts`, translate it, and register it in `LanguageContext.tsx`.
 - **Complete intake**: Allergies and previous medical history must be filled in or ticked "N/A (Not applicable)", so a doctor can tell "none" apart from "not asked".
 - **Password reset**: "Forgot password?" emails a signed, single-use link that expires in 30 minutes; no extra database table is needed.
+- **Sign-in lockout**: 5 wrong passwords within 15 minutes lock the account for 15 minutes (even the right password is refused), or until the user resets their password, which unlocks it immediately. The count restarts after 15 quiet minutes and after a successful sign-in. Emails with no account are counted and locked identically, so the responses never reveal who is registered.
 - **Locked-down signup**: Public signup creates `PATIENT` or `DOCTOR` accounts only. Admins are created with the seed script.
 
 ## Setup Guide

@@ -4,7 +4,8 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../db';
 import { Role } from '@prisma/client';
 import crypto from 'crypto';
-import { FRONTEND_URL, getJwtSecret } from '../config';
+import { FRONTEND_URL, LOCKOUT_MS, MAX_LOGIN_ATTEMPTS, getJwtSecret } from '../config';
+import { recordUnknownAccountFailure, unknownAccountLockedMs } from '../services/loginLockout';
 import { sendEmail } from '../services/email';
 import { rateLimit } from '../middleware/rateLimit';
 
@@ -70,6 +71,21 @@ router.post('/signup', async (req, res) => {
 });
 
 // Login endpoint
+// Wrong passwords are counted per account: MAX_LOGIN_ATTEMPTS failures within LOCKOUT_MS lock it for
+// LOCKOUT_MS, or until the password is reset. A locked account rejects even the right password.
+// Emails with no account are counted and locked the same way, so responses never reveal who is registered.
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10); // keeps unknown-email timing close to a real check
+
+const lockedResponse = (res: express.Response, remainingMs: number) => {
+  const seconds = Math.ceil(remainingMs / 1000);
+  res.setHeader('Retry-After', String(seconds));
+  return res.status(429).json({
+    error: `Too many failed sign-in attempts. This account is locked for about ${Math.ceil(seconds / 60)} more minute(s). Reset your password to unlock it now.`,
+    locked: true,
+    retryAfterSeconds: seconds,
+  });
+};
+
 router.post('/login', async (req, res) => {
   const { email, password } = req.body ?? {};
 
@@ -78,19 +94,50 @@ router.post('/login', async (req, res) => {
   }
 
   try {
+    const now = Date.now();
+    const key = email.trim().toLowerCase();
     // Case-insensitive so accounts created before emails were normalised still work.
     const user = await prisma.user.findFirst({
       where: { email: { equals: email.trim(), mode: 'insensitive' } },
     });
 
-    if (!user) {
-      return res.status(400).json({ error: 'Invalid email or password' });
+    // Locked: refuse before even looking at the password.
+    const lockedMs = user ? (user.lockedUntil ? user.lockedUntil.getTime() - now : 0) : unknownAccountLockedMs(key, now);
+    if (lockedMs > 0) return lockedResponse(res, lockedMs);
+
+    const isValidPassword = await bcrypt.compare(password, user ? user.password : DUMMY_HASH);
+
+    if (!user || !isValidPassword) {
+      let failed: number;
+      if (user) {
+        // The count starts over after a quiet LOCKOUT_MS (this also covers an expired lock).
+        const stale = !user.lastFailedLoginAt || now - user.lastFailedLoginAt.getTime() >= LOCKOUT_MS;
+        const updated = await prisma.user.update({
+          where: { id: user.id },
+          data: {
+            failedLoginAttempts: stale ? 1 : { increment: 1 },
+            lastFailedLoginAt: new Date(now),
+            lockedUntil: null,
+          },
+          select: { failedLoginAttempts: true },
+        });
+        failed = updated.failedLoginAttempts;
+        if (failed >= MAX_LOGIN_ATTEMPTS) {
+          await prisma.user.update({ where: { id: user.id }, data: { lockedUntil: new Date(now + LOCKOUT_MS) } });
+        }
+      } else {
+        failed = recordUnknownAccountFailure(key, now);
+      }
+
+      if (failed >= MAX_LOGIN_ATTEMPTS) return lockedResponse(res, LOCKOUT_MS);
+      return res.status(400).json({ error: 'Invalid email or password', attemptsRemaining: MAX_LOGIN_ATTEMPTS - failed });
     }
 
-    const isValidPassword = await bcrypt.compare(password, user.password);
-
-    if (!isValidPassword) {
-      return res.status(400).json({ error: 'Invalid email or password' });
+    if (user.failedLoginAttempts > 0 || user.lockedUntil) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginAttempts: 0, lastFailedLoginAt: null, lockedUntil: null },
+      });
     }
 
     const token = jwt.sign({ id: user.id, role: user.role, email: user.email }, getJwtSecret(), {
@@ -170,7 +217,11 @@ router.post('/reset-password', rateLimit({ windowMs: RESET_WINDOW_MS, max: 10 })
       return res.status(400).json(invalid);
     }
 
-    await prisma.user.update({ where: { id: user.id }, data: { password: await bcrypt.hash(password, 10) } });
+    // A reset also clears any sign-in lockout, so the user can get straight back in.
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { password: await bcrypt.hash(password, 10), failedLoginAttempts: 0, lastFailedLoginAt: null, lockedUntil: null },
+    });
     await sendEmail(
       user.email,
       'Your MediLink password was changed',

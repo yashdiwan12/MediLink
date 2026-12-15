@@ -28,6 +28,11 @@ export const CHANGE_CUTOFF_HOURS = (() => {
   return process.env.CHANGE_CUTOFF_HOURS && Number.isFinite(hours) && hours >= 0 && hours <= 168 ? hours : 24;
 })();
 
+// After MAX_LOGIN_ATTEMPTS wrong passwords within LOCKOUT_MS the account is locked for LOCKOUT_MS
+// (or until the password is reset). The failure count also starts over after LOCKOUT_MS of quiet.
+export const MAX_LOGIN_ATTEMPTS = 5;
+export const LOCKOUT_MS = 15 * 60 * 1000;
+
 // AES-256 key (32 bytes, base64) for phone numbers stored in the database.
 // Generate one with: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 export const getPhoneEncryptionKey = (): Buffer => {
