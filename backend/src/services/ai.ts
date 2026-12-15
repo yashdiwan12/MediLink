@@ -10,13 +10,14 @@ const groq = new Groq({ apiKey: process.env.GROQ_API_KEY || 'dummy_key_to_preven
 export const redactIdentifiers = (text: string): string =>
   text
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email removed]')
-    .replace(/\+?\d(?:[\s().-]?\d){7,}/g, '[number removed]');
+    // \p{Nd} also covers Devanagari, Bengali, Tamil and Telugu digits, which speech input can produce
+    .replace(/\+?\p{Nd}(?:[\s().-]?\p{Nd}){7,}/gu, '[number removed]');
 
 // Only the symptom text and the age are sent to the AI service: no name, phone, email,
 // allergies, medications or contact details.
 export const generatePreVisitSummary = async (symptoms: string, age?: number | null) => {
   const ageLine = typeof age === 'number' ? `Patient age: ${age} years. ` : '';
-  const prompt = `Analyse these symptoms and return: urgency level (Low / Medium / High), chief complaint, three suggested questions for the doctor, and the most appropriate medical specialization from this list ONLY: [Cardiology, Neurology, Orthopedics, Dermatology, General Medicine, Pediatrics, Psychiatry, Diagnostic Medicine]. ${ageLine}Symptoms: <${redactIdentifiers(symptoms)}>
+  const prompt = `Analyse these symptoms and return: urgency level (Low / Medium / High), chief complaint, three suggested questions for the doctor, and the most appropriate medical specialization from this list ONLY: [Cardiology, Neurology, Orthopedics, Dermatology, General Medicine, Pediatrics, Psychiatry, Diagnostic Medicine]. ${ageLine}The symptoms may be written in any language; always answer in English. Symptoms: <${redactIdentifiers(symptoms)}>
 
 Respond STRICTLY with valid JSON in the following format, with no other text or markdown wrapping:
 {

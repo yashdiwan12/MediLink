@@ -2,9 +2,12 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
+import { useI18n } from '../i18n/LanguageContext';
+import LanguageSwitcher from '../i18n/LanguageSwitcher';
 
 const Login = () => {
   const { login } = useAuth();
+  const { t } = useI18n();
   const [isLogin, setIsLogin] = useState(true);
   const [form, setForm] = useState({ email: '', password: '', name: '', role: 'PATIENT' });
   const [error, setError] = useState('');
@@ -21,7 +24,7 @@ const Login = () => {
       const res = await api.post(endpoint, payload);
       login(res.data.user, res.data.token);
     } catch (err: any) {
-      setError(err.response?.data?.error || 'An error occurred. Please try again.');
+      setError(err.response?.data?.error || t('login.error'));
     } finally {
       setLoading(false);
     }
@@ -29,6 +32,7 @@ const Login = () => {
 
   return (
     <div className="bg-surface-background min-h-screen flex text-on-surface antialiased">
+      <div className="fixed top-4 right-4 z-50"><LanguageSwitcher /></div>
       <div className="flex-1 flex flex-col md:flex-row w-full">
         {/* Left Side: Hero Section */}
         <div 
@@ -48,11 +52,11 @@ const Login = () => {
             </div>
             
             <h1 className="font-display-lg text-display-lg mb-6">
-              Healthcare,<br/>Reimagined.
+              {t('login.heroTitle1')}<br/>{t('login.heroTitle2')}
             </h1>
             
             <p className="font-body-lg text-body-lg text-on-primary/90 mb-16 max-w-md">
-              Join thousands of patients and doctors experiencing seamless scheduling, AI-powered insights, and automated care management.
+              {t('login.heroText')}
             </p>
             
             <div className="space-y-8">
@@ -62,8 +66,8 @@ const Login = () => {
                   <span className="material-symbols-outlined text-white">calendar_month</span>
                 </div>
                 <div>
-                  <h3 className="font-label-md text-label-md text-white mb-1">Smart Scheduling</h3>
-                  <p className="font-body-md text-body-md text-on-primary/80">No more double-bookings or waiting on hold.</p>
+                  <h3 className="font-label-md text-label-md text-white mb-1">{t('login.f1Title')}</h3>
+                  <p className="font-body-md text-body-md text-on-primary/80">{t('login.f1Text')}</p>
                 </div>
               </div>
               
@@ -73,8 +77,8 @@ const Login = () => {
                   <span className="material-symbols-outlined text-white">psychology</span>
                 </div>
                 <div>
-                  <h3 className="font-label-md text-label-md text-white mb-1">AI Pre-Visit Briefs</h3>
-                  <p className="font-body-md text-body-md text-on-primary/80">Doctors get summaries before you even walk in.</p>
+                  <h3 className="font-label-md text-label-md text-white mb-1">{t('login.f2Title')}</h3>
+                  <p className="font-body-md text-body-md text-on-primary/80">{t('login.f2Text')}</p>
                 </div>
               </div>
               
@@ -84,8 +88,8 @@ const Login = () => {
                   <span className="material-symbols-outlined text-white">security</span>
                 </div>
                 <div>
-                  <h3 className="font-label-md text-label-md text-white mb-1">Secure &amp; Confidential</h3>
-                  <p className="font-body-md text-body-md text-on-primary/80">Your health data is protected with enterprise-grade security.</p>
+                  <h3 className="font-label-md text-label-md text-white mb-1">{t('login.f3Title')}</h3>
+                  <p className="font-body-md text-body-md text-on-primary/80">{t('login.f3Text')}</p>
                 </div>
               </div>
             </div>
@@ -97,10 +101,10 @@ const Login = () => {
           <div className="w-full max-w-md bg-white rounded-2xl shadow-[0px_4px_6px_-1px_rgba(0,0,0,0.05)] border border-outline-variant/30 p-8 sm:p-10">
             <div className="mb-8">
               <h2 className="font-headline-lg text-headline-lg text-on-surface mb-2">
-                {isLogin ? 'Welcome back' : 'Create an account'}
+                {isLogin ? t('login.welcome') : t('login.createTitle')}
               </h2>
               <p className="font-body-md text-body-md text-on-surface-variant">
-                {isLogin ? 'Enter your details to access your portal.' : 'Get started with your free account today.'}
+                {isLogin ? t('login.welcomeSub') : t('login.createSub')}
               </p>
             </div>
             
@@ -114,7 +118,7 @@ const Login = () => {
               {!isLogin && (
                 <div>
                   <label className="block font-label-md text-label-md text-on-surface mb-2 uppercase tracking-wide text-xs" htmlFor="name">
-                    Full Name
+                    {t('login.fullName')}
                   </label>
                   <input 
                     id="name"
@@ -130,7 +134,7 @@ const Login = () => {
 
               <div>
                 <label className="block font-label-md text-label-md text-on-surface mb-2 uppercase tracking-wide text-xs" htmlFor="email">
-                  Email Address
+                  {t('login.email')}
                 </label>
                 <input 
                   id="email"
@@ -146,11 +150,11 @@ const Login = () => {
               <div>
                 <div className="flex justify-between items-center mb-2">
                   <label className="block font-label-md text-label-md text-on-surface uppercase tracking-wide text-xs" htmlFor="password">
-                    Password
+                    {t('login.password')}
                   </label>
                   {isLogin && (
                     <Link to="/forgot-password" className="font-label-md text-label-md text-primary hover:text-primary-fixed-variant transition-colors text-sm">
-                      Forgot password?
+                      {t('login.forgot')}
                     </Link>
                   )}
                 </div>
@@ -179,7 +183,7 @@ const Login = () => {
               {!isLogin && (
                 <div>
                   <label className="block font-label-md text-label-md text-on-surface mb-2 uppercase tracking-wide text-xs" htmlFor="role">
-                    I am signing up as a
+                    {t('login.roleLabel')}
                   </label>
                   <select 
                     id="role"
@@ -187,8 +191,8 @@ const Login = () => {
                     onChange={e => setForm({ ...form, role: e.target.value })}
                     className="w-full px-4 py-3 rounded-lg border border-outline-variant bg-surface focus:ring-2 focus:ring-primary focus:border-primary transition-colors font-body-md text-body-md"
                   >
-                    <option value="PATIENT">Patient</option>
-                    <option value="DOCTOR">Doctor</option>
+                    <option value="PATIENT">{t('login.patient')}</option>
+                    <option value="DOCTOR">{t('login.doctor')}</option>
                   </select>
                 </div>
               )}
@@ -201,20 +205,20 @@ const Login = () => {
                 {loading ? (
                   <span className="material-symbols-outlined animate-spin">progress_activity</span>
                 ) : (
-                  isLogin ? 'Sign In' : 'Create Account'
+                  isLogin ? t('login.signIn') : t('login.createAccount')
                 )}
               </button>
             </form>
             
             <div className="mt-8 pt-6 border-t border-outline-variant/30 text-center">
               <p className="font-body-md text-body-md text-on-surface-variant">
-                {isLogin ? "Don't have an account? " : "Already have an account? "}
+                {isLogin ? t('login.noAccount') : t('login.haveAccount')}{' '}
                 <button 
                   type="button"
                   onClick={() => { setIsLogin(!isLogin); setError(''); }}
                   className="font-label-md text-label-md text-primary hover:text-primary-fixed-variant transition-colors"
                 >
-                  {isLogin ? 'Sign up' : 'Sign in'}
+                  {isLogin ? t('login.signUp') : t('login.signInLink')}
                 </button>
               </p>
             </div>

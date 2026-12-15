@@ -1,22 +1,25 @@
 import React from 'react';
 import { NavLink, Outlet, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useI18n } from '../i18n/LanguageContext';
+import LanguageSwitcher from '../i18n/LanguageSwitcher';
 
 const DashboardLayout = () => {
   const { user, logout } = useAuth();
+  const { t } = useI18n();
 
   const patientLinks = [
-    { label: 'Home', to: '/patient' },
-    { label: 'My Appointments', to: '/patient/appointments' },
-    { label: 'Book Appointment', to: '/patient/search' },
+    { label: t('nav.home'), to: '/patient' },
+    { label: t('nav.myAppointments'), to: '/patient/appointments' },
+    { label: t('nav.bookAppointment'), to: '/patient/search' },
   ];
 
   const doctorLinks = [
-    { label: 'My Schedule', to: '/doctor' },
+    { label: t('nav.mySchedule'), to: '/doctor' },
   ];
 
   const adminLinks = [
-    { label: 'Manage Doctors', to: '/admin' },
+    { label: t('nav.manageDoctors'), to: '/admin' },
   ];
 
   const navLinks =
@@ -52,20 +55,21 @@ const DashboardLayout = () => {
           </div>
         </div>
         <div className="flex items-center gap-4">
+          <LanguageSwitcher />
           <div className="hidden md:flex items-center gap-2 bg-surface-container px-3 py-1.5 rounded-full border border-outline-variant">
             <div className="w-6 h-6 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center text-caption font-bold">
               {user?.name?.[0]?.toUpperCase()}
             </div>
             <span className="text-label-md font-label-md">{user?.name?.split(' ')[0]}</span>
-            <span className="text-caption bg-surface text-primary px-2 py-0.5 rounded-full capitalize">{user?.role?.toLowerCase()}</span>
+            <span className="text-caption bg-surface text-primary px-2 py-0.5 rounded-full ">{user?.role ? t(`role.${user.role}` as 'role.PATIENT') : ''}</span>
           </div>
           {user?.role === 'PATIENT' && (
             <button className="hidden md:block text-label-md font-label-md px-4 py-2 text-primary border border-primary rounded-lg hover:bg-surface-container transition-colors">
-              Patient Portal
+              {t('nav.patientPortal')}
             </button>
           )}
           <button onClick={logout} className="text-label-md font-label-md px-4 py-2 bg-primary text-on-primary rounded-lg hover:brightness-90 transition-all">
-            Sign Out
+            {t('nav.signOut')}
           </button>
         </div>
       </nav>

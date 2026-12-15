@@ -36,6 +36,14 @@ const optionalText = (value: unknown, label: string, max: number): string | null
   return text || null;
 };
 
+// Allergies and previous medical history must be answered: either text, or "N/A" (not applicable),
+// so a doctor can tell "none" apart from "not asked".
+const requiredNote = (value: unknown, label: string): string => {
+  const text = optionalText(value, label, MAX_NOTE_LENGTH);
+  if (text === null) throw new BookingError(`Please tell us your ${label.toLowerCase()}, or choose N/A if it does not apply`);
+  return /^n\/?a$/i.test(text) ? 'N/A' : text;
+};
+
 const optionalPhone = (value: unknown, label: string): string | null => {
   const phone = optionalText(value, label, 10);
   if (phone !== null && !/^[0-9]{10}$/.test(phone)) throw new BookingError(`${label} must be exactly 10 digits`);
@@ -304,7 +312,7 @@ router.patch('/appointments/:id/reschedule', async (req, res) => {
 // 4. Book an Appointment (AI triage, auto-assignment, concurrency-safe)
 router.post('/appointments', async (req, res) => {
   const { appointmentDate, startTime, symptoms, patientName, patientAge, patientGender, patientPhone } = req.body ?? {};
-  const { allergies, currentMedications, emergencyContactName, emergencyContactPhone } = req.body ?? {};
+  const { allergies, medicalHistory, currentMedications, emergencyContactName, emergencyContactPhone } = req.body ?? {};
   const patientId = req.user!.id; // from authenticate middleware
 
   try {
@@ -318,7 +326,8 @@ router.post('/appointments', async (req, res) => {
     if (age !== null && (Number.isNaN(age) || age < 0 || age > 150)) throw new BookingError('Age must be between 0 and 150');
 
     const phone = optionalPhone(patientPhone, 'Phone number');
-    const allergiesText = optionalText(allergies, 'Allergies', MAX_NOTE_LENGTH);
+    const allergiesText = requiredNote(allergies, 'Allergies');
+    const historyText = requiredNote(medicalHistory, 'Previous medical history');
     const medicationsText = optionalText(currentMedications, 'Current medications', MAX_NOTE_LENGTH);
     const contactName = optionalText(emergencyContactName, 'Emergency contact name', 100);
     const contactPhone = optionalPhone(emergencyContactPhone, 'Emergency contact phone');
@@ -355,6 +364,7 @@ router.post('/appointments', async (req, res) => {
           patientGender,
           patientPhone: encryptField(phone),
           allergies: allergiesText,
+          medicalHistory: historyText,
           currentMedications: medicationsText,
           emergencyContactName: contactName,
           emergencyContactPhone: encryptField(contactPhone),

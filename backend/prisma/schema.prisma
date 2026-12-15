@@ -74,7 +74,8 @@ model Appointment {
   patientGender     String?
   patientPhone      String?
   // Clinical context the treating doctor needs to see (allergies, current medication)
-  allergies         String?
+  allergies         String?           // free text, or "N/A" when the patient has none
+  medicalHistory    String?           // previous medical history: free text, or "N/A"
   currentMedications String?
   // Someone to call in an emergency; only revealed through the audited emergency-contact endpoint
   emergencyContactName  String?
