@@ -62,8 +62,8 @@ const MyAppointments = () => {
     setReschedId(id); setReschedDate(''); setReschedTime(''); setReschedSlots([]); setReschedMsg('');
   };
 
-  const pickRescheduleDate = async (id: string, date: string) => {
-    setReschedDate(date); setReschedTime(''); setReschedMsg('');
+  // Free times for this appointment's specialization on a date (does not touch the panel's message)
+  const loadReschedSlots = async (id: string, date: string) => {
     if (!date) { setReschedSlots([]); return; }
     setSlotsLoading(true);
     try {
@@ -74,6 +74,11 @@ const MyAppointments = () => {
     } finally { setSlotsLoading(false); }
   };
 
+  const pickRescheduleDate = (id: string, date: string) => {
+    setReschedDate(date); setReschedTime(''); setReschedMsg('');
+    return loadReschedSlots(id, date);
+  };
+
   const submitReschedule = async (id: string) => {
     setReschedBusy(true); setReschedMsg('');
     try {
@@ -82,7 +87,9 @@ const MyAppointments = () => {
       await fetchAppointments();
     } catch (err: any) {
       setReschedMsg(err.response?.data?.error || t('appts.rescheduleFailed'));
-      pickRescheduleDate(id, reschedDate); // the slot may have just been taken; refresh what is free
+      // The slot may have just been taken: refresh what is free, but keep the reason on screen
+      setReschedTime('');
+      loadReschedSlots(id, reschedDate);
     } finally { setReschedBusy(false); }
   };
 
