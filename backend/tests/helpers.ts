@@ -104,6 +104,8 @@ export const bookingBody = (overrides: Record<string, unknown> = {}) => ({
   patientPhone: '9876543210',
   allergies: 'N/A',
   medicalHistory: 'N/A',
+  emergencyContactName: 'Asha Verma',
+  emergencyContactPhone: '9988776655',
   ...overrides,
 });
 

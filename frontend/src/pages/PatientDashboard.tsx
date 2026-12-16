@@ -238,19 +238,19 @@ const PatientDashboard = () => {
               value={form.currentMedications} onChange={e => setForm({ ...form, currentMedications: e.target.value })} />
           </div>
 
-          {/* Optional emergency contact: kept private, only revealed to your doctor in an emergency (and logged) */}
+          {/* Emergency contact (required): kept private, only revealed to your doctor in an emergency (and logged) */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, marginBottom: 8 }}>
             <div className="form-group" style={{ margin: 0 }}>
-              <label>{t('book.contactName')} <span style={mutedLabel}>{t('book.optional')}</span></label>
+              <label>{t('book.contactName')}</label>
               <input className="form-control" type="text" maxLength={100}
-                required={form.emergencyContactPhone !== ''}
+                required
                 value={form.emergencyContactName} onChange={e => setForm({ ...form, emergencyContactName: e.target.value })} />
             </div>
             <div className="form-group" style={{ margin: 0 }}>
-              <label>{t('book.contactPhone')} <span style={mutedLabel}>{t('book.optional')}</span></label>
+              <label>{t('book.contactPhone')}</label>
               <input className="form-control" type="tel"
                 pattern="[0-9]{10}" title={t('book.phoneHint')} maxLength={10}
-                required={form.emergencyContactName !== ''}
+                required
                 value={form.emergencyContactPhone} onChange={e => setForm({ ...form, emergencyContactPhone: e.target.value })} />
             </div>
           </div>

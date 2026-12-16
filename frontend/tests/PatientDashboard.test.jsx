@@ -45,6 +45,8 @@ const fillEverything = async ({ allergiesNA = true, historyNA = true } = {}) => 
   type(en['book.gender'], 'Male');
   await pickDateAndTime();
   type(en['book.symptoms'], 'Chest pain on climbing stairs');
+  type(en['book.contactName'], 'Asha Verma');
+  type(en['book.contactPhone'], '9988776655');
   if (allergiesNA) fireEvent.click(naBox(en['book.allergies'])); else type(en['book.allergies'], 'Penicillin');
   if (historyNA) fireEvent.click(naBox(en['book.history'])); else type(en['book.history'], 'Diabetes');
 };
@@ -105,15 +107,20 @@ describe('allergies and previous history: answer or N/A', () => {
     expect(field(en['book.meds'])).not.toBeRequired();
   });
 
-  it('emergency contact name and phone are required together or not at all', () => {
+  it('an emergency contact (name and phone) is required, and not marked optional', () => {
     renderPage(<PatientDashboard />);
-    expect(field(en['book.contactName'])).not.toBeRequired();
-    expect(field(en['book.contactPhone'])).not.toBeRequired();
-    type(en['book.contactName'], 'Asha');
-    expect(field(en['book.contactPhone'])).toBeRequired();
-    type(en['book.contactName'], '');
-    type(en['book.contactPhone'], '9988776655');
-    expect(field(en['book.contactName'])).toBeRequired();
+    for (const label of [en['book.contactName'], en['book.contactPhone']]) {
+      expect(field(label)).toBeRequired();
+      expect(group(label)).not.toHaveTextContent(en['book.optional']);
+    }
+    expect(field(en['book.contactPhone'])).toHaveAttribute('pattern', '[0-9]{10}');
+  });
+
+  it('only the current medications box is still marked optional', () => {
+    renderPage(<PatientDashboard />);
+    const optional = [...document.querySelectorAll('.form-group')].filter((g) => g.textContent.includes(en['book.optional']));
+    expect(optional).toHaveLength(1);
+    expect(optional[0]).toHaveTextContent(en['book.meds']);
   });
 
   it('phone numbers must be exactly 10 digits', () => {
@@ -131,8 +138,6 @@ describe('booking', () => {
     renderPage(<PatientDashboard />);
     await fillEverything();
     type(en['book.meds'], 'Metformin 500mg');
-    type(en['book.contactName'], 'Asha Verma');
-    type(en['book.contactPhone'], '9988776655');
     await submit();
     expect(api.post).toHaveBeenCalledWith('/patient/appointments', {
       appointmentDate: '2099-01-05',

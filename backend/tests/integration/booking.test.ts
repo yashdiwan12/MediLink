@@ -283,12 +283,45 @@ describe('POST /api/patient/appointments', () => {
       expect((await book(token, { patientAge: 'abc' })).status).toBe(400);
     });
 
-    it('needs an emergency contact name and phone together, or neither', async () => {
+    it('requires an emergency contact: both a name and a phone number', async () => {
       const { token } = await signupPatient();
-      expect((await book(token, { emergencyContactName: 'Asha' })).status).toBe(400);
-      expect((await book(token, { emergencyContactPhone: '9988776655' })).status).toBe(400);
-      expect((await book(token, { emergencyContactName: 'Asha', emergencyContactPhone: '12345' })).status).toBe(400);
-      expect((await book(token, { emergencyContactName: 'Asha', emergencyContactPhone: '9988776655' })).status).toBe(201);
+      const without = (...keys: string[]) => {
+        const body = bookingBody() as Record<string, unknown>;
+        for (const key of keys) delete body[key];
+        return api().post('/api/patient/appointments').set(auth(token)).send(body);
+      };
+
+      const neither = await without('emergencyContactName', 'emergencyContactPhone');
+      expect(neither.status).toBe(400);
+      expect(neither.body.error).toMatch(/emergency contact name is required/i);
+
+      const noPhone = await without('emergencyContactPhone');
+      expect(noPhone.status).toBe(400);
+      expect(noPhone.body.error).toMatch(/emergency contact phone is required/i);
+
+      const noName = await without('emergencyContactName');
+      expect(noName.status).toBe(400);
+      expect(noName.body.error).toMatch(/emergency contact name is required/i);
+
+      expect(await prisma.appointment.count()).toBe(0); // nothing was booked
+    });
+
+    it('rejects blank, malformed and over-long emergency contacts', async () => {
+      const { token } = await signupPatient();
+      expect((await book(token, { emergencyContactName: '   ' })).status).toBe(400);
+      expect((await book(token, { emergencyContactPhone: '' })).status).toBe(400);
+      expect((await book(token, { emergencyContactPhone: '12345' })).status).toBe(400);
+      expect((await book(token, { emergencyContactPhone: '99887766ab' })).status).toBe(400);
+      expect((await book(token, { emergencyContactName: 'x'.repeat(101) })).status).toBe(400);
+    });
+
+    it('stores the emergency contact (name in the clear, phone encrypted)', async () => {
+      const { token } = await signupPatient();
+      const res = await book(token, { emergencyContactName: '  Asha Verma ', emergencyContactPhone: '9988776655' });
+      expect(res.status).toBe(201);
+      const row = await prisma.appointment.findFirstOrThrow();
+      expect(row.emergencyContactName).toBe('Asha Verma');
+      expect(row.emergencyContactPhone).toMatch(/^enc:v1:/);
     });
 
     it('requires phone numbers to be exactly 10 digits', async () => {

@@ -94,10 +94,17 @@ describe('emergency contact lookup (audited)', () => {
     expect(await prisma.accessLog.count()).toBe(2);
   });
 
-  it('answers null for the emergency contact when the patient gave none', async () => {
+  it('answers null for the emergency contact on older appointments that predate the requirement', async () => {
     const yang = await createDoctor();
     const patient = await signupPatient();
-    const id = (await book(patient.token, { appointmentDate: monday })).body.appointment.id;
+    // Booking now always includes a contact, so create an old-style appointment directly
+    const old = await prisma.appointment.create({
+      data: {
+        patientId: patient.id, doctorId: yang.id, appointmentDate: new Date(`${monday}T00:00:00Z`),
+        startTime: '10:00', endTime: '10:30', symptoms: 'old booking', status: 'SCHEDULED',
+      },
+    });
+    const id = old.id;
     const res = await emergency(await loginToken(yang.email), id);
     expect(res.status).toBe(200);
     expect(res.body.emergencyContact).toBeNull();

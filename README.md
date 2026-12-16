@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/yashdiwan12/MediLink/actions/workflows/ci.yml/badge.svg)](https://github.com/yashdiwan12/MediLink/actions/workflows/ci.yml)
 
-A full-stack, AI-powered healthcare appointment platform with separate portals for patients, doctors and an admin. It manages the whole lifecycle of a visit: AI symptom triage and doctor assignment, availability-aware booking, rescheduling, calendar sync, email notifications and AI post-visit summaries. Privacy is a design goal, not an afterthought: doctors only see what they need, sensitive contact details are encrypted and audited, and the site works in six languages with voice input.
+A full-stack, AI-powered healthcare appointment platform with separate portals for patients, doctors and an admin. It manages the whole lifecycle of a visit: AI symptom triage and doctor assignment, availability-aware booking, rescheduling, calendar sync, email notifications and AI post-visit summaries. Privacy is a design goal, not an afterthought: doctors only see what they need, sensitive contact details are encrypted and audited, and the site works in six languages with voice input. See [System_Design.md](System_Design.md) for the architecture and the reasoning behind the key decisions.
 
 ## Tech Stack
 
@@ -25,7 +25,7 @@ A full-stack, AI-powered healthcare appointment platform with separate portals f
 - **Availability-aware booking**: The time picker only offers times when at least one doctor works, is not on leave and has no overlapping appointment (past times in the clinic timezone are never offered). If the AI-chosen specialization is busy, the error lists the nearest free times.
 - **Double-booking prevention**: Slot allocation runs in a Prisma interactive transaction that row-locks the candidate doctors (`SELECT ... FOR UPDATE`) and then checks true interval overlap, so simultaneous requests cannot both take a slot. Slot length comes from the doctor's `slotDuration`, and bookings must fall inside working hours (lunch breaks included).
 - **Rescheduling and cancelling**: Patients can move or cancel their own appointments. Normal appointments can be changed up to 24 hours before they start (configurable with `CHANGE_CUTOFF_HOURS`). Appointments the AI rated High urgency have no time limit until they begin. The current doctor is kept when free, otherwise a colleague with the same specialization takes over.
-- **Complete intake**: Allergies and previous medical history must be filled in or ticked "N/A (Not applicable)", so a doctor can tell "none" apart from "not asked". Current medications and an emergency contact are optional.
+- **Complete intake**: Allergies and previous medical history must be filled in or ticked "N/A (Not applicable)", so a doctor can tell "none" apart from "not asked". An **emergency contact (name and phone) is mandatory** for every booking, so a doctor always has someone to call; current medications are the only optional field.
 - **Leave conflict resolution**: When an admin marks a doctor on leave, that day's appointments are cancelled automatically and the patients are notified.
 
 **After the visit**
@@ -68,7 +68,8 @@ frontend/
     i18n/                   Six languages, language context and switcher
     hooks/                  Speech-to-text hook
   tests/                    Component and logic tests (Vitest + Testing Library)
-docs/SYSTEM_DESIGN.md       Original system design notes (earlier than the privacy, reschedule and language work)
+System_Design.md            Architecture and design decisions (the full design document)
+docs/SYSTEM_DESIGN.md       Pointer to System_Design.md
 render.yaml                 Render deployment blueprint
 .github/workflows/ci.yml    GitHub Actions: type-check, lint, tests and build
 ```
@@ -167,8 +168,8 @@ npm run dev
 ## Testing
 
 ```bash
-cd backend  && npm test     # 209 tests: unit + integration, against a throwaway in-memory Postgres
-cd frontend && npm test     # 120 component and logic tests (Vitest + Testing Library)
+cd backend  && npm test     # 211 tests: unit + integration, against a throwaway in-memory Postgres
+cd frontend && npm test     # 121 component and logic tests (Vitest + Testing Library)
 ```
 
 No Docker, database or API keys are needed. The backend tests start their own in-memory Postgres ([PGlite](https://pglite.dev)), create the schema in it, and call the real Express app through Supertest. The AI service, Resend and Google are replaced with fakes, so the tests are fast, free and repeatable. A guard in `backend/tests/setup.ts` refuses to run unless the database is local, so the tests can never touch real data.
@@ -223,7 +224,7 @@ If the AI call fails, booking returns 503 and the visit is not completed: there 
 ### Patient
 - `GET /api/patient/doctors?specialization=`: Search doctors (no email addresses are returned).
 - `GET /api/patient/availability?date=YYYY-MM-DD[&appointmentId=]`: Free start times that day (a time is listed only if a doctor is working, not on leave and not already booked). With `appointmentId` (when rescheduling) only that appointment's specialization is considered and its own slot counts as free.
-- `POST /api/patient/appointments`: Book an appointment (runs AI triage). Body: `appointmentDate` (`YYYY-MM-DD`), `startTime` (`HH:MM`), `symptoms`, `patientName`, `patientAge`, `patientGender`, `patientPhone` (10 digits), `allergies` and `medicalHistory` (text or `N/A`), and optionally `currentMedications`, `emergencyContactName` and `emergencyContactPhone`. The end time comes from the assigned doctor's slot duration. Returns 400 for invalid or out-of-hours slots, 409 when no doctor is free (with `suggestedTimes`), and 503 if the AI is unavailable.
+- `POST /api/patient/appointments`: Book an appointment (runs AI triage). Body: `appointmentDate` (`YYYY-MM-DD`), `startTime` (`HH:MM`), `symptoms`, `patientName`, `patientAge`, `patientGender`, `patientPhone` (10 digits), `allergies` and `medicalHistory` (text or `N/A`), the mandatory `emergencyContactName` and `emergencyContactPhone` (10 digits), and optionally `currentMedications`. The end time comes from the assigned doctor's slot duration. Returns 400 for invalid or out-of-hours slots, 409 when no doctor is free (with `suggestedTimes`), and 503 if the AI is unavailable.
 - `GET /api/patient/appointments`: The patient's own appointments, each with `canModify`.
 - `PATCH /api/patient/appointments/:id/reschedule`: Move a booking to another free slot (same specialization, current doctor preferred). Body: `appointmentDate`, `startTime`. Returns 403 inside the cut-off window unless the appointment is High urgency.
 - `PATCH /api/patient/appointments/:id/cancel`: Cancel a booking (same cut-off rule).
@@ -272,4 +273,4 @@ If the AI call fails, booking returns 503 and the visit is not completed: there 
 - **Single instance**: Rate limits and the lockout for unknown emails live in memory, which is fine for one server. Several instances would need a shared store such as Redis.
 - **Languages**: The patient-facing pages are translated. Staff dashboards, emails and server error messages are English only. Have a native speaker review the translations before relying on them.
 - **Voice input**: It depends on the browser's speech service (Chrome, Edge and Safari; not Firefox), and the audio is processed online by that service.
-- **Design docs**: `docs/SYSTEM_DESIGN.md` and `System_Design.md` predate rescheduling, encryption, lockout and the language features.
+- **Older appointments**: Appointments booked before the emergency contact became mandatory have none on file; the emergency lookup returns `null` for those.

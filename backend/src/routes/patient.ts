@@ -36,6 +36,13 @@ const optionalText = (value: unknown, label: string, max: number): string | null
   return text || null;
 };
 
+// Required free-text field: must be present, trimmed and length-limited.
+const requiredText = (value: unknown, label: string, max: number): string => {
+  const text = optionalText(value, label, max);
+  if (text === null) throw new BookingError(`${label} is required`);
+  return text;
+};
+
 // Allergies and previous medical history must be answered: either text, or "N/A" (not applicable),
 // so a doctor can tell "none" apart from "not asked".
 const requiredNote = (value: unknown, label: string): string => {
@@ -329,11 +336,10 @@ router.post('/appointments', async (req, res) => {
     const allergiesText = requiredNote(allergies, 'Allergies');
     const historyText = requiredNote(medicalHistory, 'Previous medical history');
     const medicationsText = optionalText(currentMedications, 'Current medications', MAX_NOTE_LENGTH);
-    const contactName = optionalText(emergencyContactName, 'Emergency contact name', 100);
-    const contactPhone = optionalPhone(emergencyContactPhone, 'Emergency contact phone');
-    if ((contactName === null) !== (contactPhone === null)) {
-      throw new BookingError('Please give both the emergency contact name and phone number, or leave both blank');
-    }
+    // An emergency contact (name and phone) is mandatory, so doctors always have someone to call.
+    const contactName = requiredText(emergencyContactName, 'Emergency contact name', 100);
+    const contactPhone = requiredText(emergencyContactPhone, 'Emergency contact phone', 10);
+    if (!/^[0-9]{10}$/.test(contactPhone)) throw new BookingError('Emergency contact phone must be exactly 10 digits');
 
     // ---- AI triage, before taking any DB locks ----
     // Only the symptom text and age go to the AI: no name, phone, allergies or contact details.
